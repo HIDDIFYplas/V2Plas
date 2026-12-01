@@ -2,11 +2,11 @@
   "enabled": true,
   "id": "1",
   "title": "✅ آپدیت جدید V2PLAS عرضه شد",
-  "message": "👇🏻⚡نسخه جدید را دریافت کنید از ربات",
+  "message": "👇🏻⚡ نسخه جدید را از گیتهاب دانلود کنید",
   "buttonText": "🔰دانلود نسخه 1.1.04",
-  "buttonUrl": "https://t.me/Securitplas1_bot?start=button_NYpawjst6l",
+  "buttonUrl": "https://github.com/HIDDIFYplas/V2Plas/releases/tag/V1.1.04",
   "autoCloseSeconds": 10,
   "showOnce": false,
-  "intervalHours": 12,
+  "intervalHours": 2,
   "imageUrl": ""
 }
