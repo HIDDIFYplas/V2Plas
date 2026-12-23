@@ -3,12 +3,7 @@ name: Build V2 Plas
 on:
   push:
     branches:
-      - main
-    paths:
-      - ".github/workflows/build-v2plas.yml"
-      - "overlay/**"
-      - "announcement.json"
-      - "CHANGELOG_1.1.05_FA.md"
+      - "develop/1.1.05-baseline-1.1.04"
   workflow_dispatch:
     inputs:
       change_package:
@@ -688,7 +683,7 @@ jobs:
           retention-days: 14
 
       - name: Publish APK to GitHub Releases (public download)
-        if: ${{ github.repository == 'HIDDIFYplas/V2Plas' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish == true }}
+        if: ${{ github.repository == 'HIDDIFYplas/V2Plas' && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
