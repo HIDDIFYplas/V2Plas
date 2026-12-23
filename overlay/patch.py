@@ -31,6 +31,19 @@ def edit_optional(path, old, new, what):
     print("patched:", what)
 
 
+def edit_all(path, old, new, what, minimum_matches=1):
+    """Replace all expected occurrences while rejecting missing source anchors."""
+    path = Path(path)
+    if not path.is_file():
+        sys.exit("ERROR: source file not found: " + str(path))
+    source = path.read_text(encoding="utf-8")
+    count = source.count(old)
+    if count < minimum_matches:
+        sys.exit("ERROR: expected at least %d patch anchors for %s, found %d" % (minimum_matches, what, count))
+    path.write_text(source.replace(old, new), encoding="utf-8")
+    print("patched (%d):" % count, what)
+
+
 # 1) Replace the original landing screen with the V2 Plas home screen.
 edit(
     BASE / "MainActivity.kt",
@@ -1234,4 +1247,544 @@ edit(
             android:name=".ui.main.MainActivity"
 """,
     "register V2 Plas local transfer activity",
+)
+
+# 12) Smart Connect: provide a dedicated, opt-in diagnostics screen. The page
+# only reads Android network capabilities and the user's existing V2rayNG
+# preferences; it does not rewrite DNS/Fragment/IPv6/HTTP proxy configuration.
+settings_activity = Path("V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt")
+edit(
+    settings_activity,
+    "import androidx.compose.ui.Modifier\n",
+    "import androidx.compose.ui.Modifier\nimport androidx.compose.ui.platform.LocalContext\n",
+    "SettingsActivity Smart Connect navigation context",
+)
+edit(
+    settings_activity,
+    "    val scrollState = rememberScrollState()\n",
+    "    val context = LocalContext.current\n    val scrollState = rememberScrollState()\n",
+    "SettingsActivity Smart Connect navigation context state",
+)
+edit(
+    settings_activity,
+    "            CollapsiblePreferenceGroupHeader(\n                title = stringResource(R.string.title_ui_settings),",
+    "            SettingsMenuItem(\n                title = \"هوشمندسازی اتصال\",\n                subtitle = \"تحلیل وضعیت شبکه و ممیزی تنظیمات اتصال\",\n                onClick = { context.startActivity(Intent(context, V2PlasSmartConnectActivity::class.java)) },\n            )\n            CollapsiblePreferenceGroupHeader(\n                title = stringResource(R.string.title_ui_settings),",
+    "SettingsActivity adds Smart Connect entry",
+)
+
+# Register the new screen and give the Android Quick Settings tile its own
+# monochrome V2 Plas identity.
+manifest = Path("V2rayNG/app/src/main/AndroidManifest.xml")
+edit(
+    manifest,
+    '        <activity\n            android:name=".ui.settings.SettingsActivity"\n            android:exported="false" />',
+    '        <activity\n            android:name=".ui.settings.SettingsActivity"\n            android:exported="false" />\n        <activity\n            android:name=".ui.settings.V2PlasSmartConnectActivity"\n            android:exported="false" />',
+    "register Smart Connect settings activity",
+)
+edit(
+    manifest,
+    '            android:name=".service.QSTileService"\n            android:exported="true"\n            android:foregroundServiceType="specialUse"\n            android:icon="@drawable/ic_stat_name"',
+    '            android:name=".service.QSTileService"\n            android:exported="true"\n            android:foregroundServiceType="specialUse"\n            android:icon="@drawable/ic_v2plas_brand_monochrome"',
+    "Quick Settings manifest service uses V2 Plas monochrome icon",
+)
+
+qs_tile = Path("V2rayNG/app/src/main/java/com/v2ray/ang/service/QSTileService.kt")
+edit(
+    qs_tile,
+    "Icon.createWithResource(applicationContext, R.drawable.ic_stat_name)",
+    "Icon.createWithResource(applicationContext, R.drawable.ic_v2plas_brand_monochrome)",
+    "Quick Settings tile runtime uses V2 Plas monochrome icon",
+)
+
+notification_helper = Path("V2rayNG/app/src/main/java/com/v2ray/ang/helper/NotificationHelper.kt")
+edit_all(
+    notification_helper,
+    ".setSmallIcon(R.drawable.ic_stat_name)",
+    ".setSmallIcon(R.drawable.ic_v2plas_brand_monochrome)",
+    "standard notification small icon uses V2 Plas brand mark",
+)
+notification_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/handler/NotificationManager.kt")
+for old_icon in ("R.drawable.ic_stat_name", "R.drawable.ic_stat_proxy", "R.drawable.ic_stat_direct"):
+    edit_all(
+        notification_manager,
+        old_icon,
+        "R.drawable.ic_v2plas_brand_monochrome",
+        "foreground notification icon uses V2 Plas brand mark: " + old_icon,
+    )
+
+
+
+# 13) Smart Connect runtime guards. These operate only on the current runtime
+# configuration and never overwrite the user's persistent MMKV preferences.
+core_vpn_service = Path("V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt")
+edit(
+    core_vpn_service,
+    "if (MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED) == true) {",
+    "if (com.v2ray.ang.core.V2PlasSmartConnectEngine.effectiveIpv6Enabled(this, MmkvManager.decodeSettingsBool(AppConfig.PREF_IPV6_ENABLED), recordExecution = true)) {",
+    "Smart Connect applies a fail-open IPv6 compatibility guard to the current VPN interface",
+)
+
+core_config_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt")
+edit(
+    core_config_manager,
+    "        resolveOutboundDomainsToHosts(v2rayConfig)\n",
+    "        resolveOutboundDomainsToHosts(configContext.context, v2rayConfig)\n",
+    "Smart Connect passes app context to outbound address-family selection",
+)
+edit(
+    core_config_manager,
+    "    private fun resolveOutboundDomainsToHosts(v2rayConfig: V2rayConfig) {\n",
+    "    private fun resolveOutboundDomainsToHosts(context: Context, v2rayConfig: V2rayConfig) {\n",
+    "Smart Connect resolver receives network context",
+)
+edit(
+    core_config_manager,
+    "        val preferIpv6 = MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6) == true\n",
+    "        val preferIpv6 = com.v2ray.ang.core.V2PlasSmartConnectEngine.effectivePreferIpv6(\n            context, MmkvManager.decodeSettingsBool(AppConfig.PREF_PREFER_IPV6), recordExecution = true\n        )\n",
+    "Smart Connect keeps outbound IPv6 preference aligned with the actual VPN family",
+)
+
+# Smooth size changes in reusable settings cards and collapsible preference
+# headers. The change is shared across settings/routing screens and does not
+# introduce an always-running animation loop.
+edit(
+    settings_item,
+    "import androidx.compose.foundation.clickable\n",
+    "import androidx.compose.animation.animateContentSize\nimport androidx.compose.foundation.clickable\n",
+    "shared settings rows import content-size animation",
+)
+edit(
+    settings_item,
+    "            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.20f), RoundedCornerShape(16.dp))\n",
+    "            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.20f), RoundedCornerShape(16.dp))\n            .animateContentSize()\n",
+    "shared settings cards animate content changes",
+)
+edit(
+    settings_item,
+    "            .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f), RoundedCornerShape(14.dp))\n            .clickable { onExpandedChange(!expanded) }\n",
+    "            .border(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.24f), RoundedCornerShape(14.dp))\n            .animateContentSize()\n            .clickable { onExpandedChange(!expanded) }\n",
+    "collapsible settings headers animate expansion",
+)
+
+
+# 13b) Validate Android's advisory HTTP proxy endpoint before applying it.
+# The preference remains user-owned and is never rewritten by this runtime guard.
+core_vpn_service = Path("V2rayNG/app/src/main/java/com/v2ray/ang/service/CoreVpnService.kt")
+edit(
+    core_vpn_service,
+    """            if (MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY)) {
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, SettingsManager.getHttpPort()))
+            }""",
+    """            val httpProxyPort = SettingsManager.getHttpPort()
+            if (com.v2ray.ang.core.V2PlasSmartConnectEngine.effectiveHttpProxyEnabled(
+                    this,
+                    MmkvManager.decodeSettingsBool(AppConfig.PREF_APPEND_HTTP_PROXY) == true,
+                    httpProxyPort,
+                    recordExecution = true,
+                )) {
+                builder.setHttpProxy(ProxyInfo.buildDirectProxy(LOOPBACK, httpProxyPort))
+            }""",
+    "Smart Connect validates HTTP proxy port without changing the saved preference",
+)
+
+# Pass the app context through the resolved-outbound builder so a runtime-only
+# Fragment guard can run after a proxy chain's dialerProxy graph is finalized.
+core_config_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt")
+edit(
+    core_config_manager,
+    """            buildOutbounds(
+                resolvedOutbound = spec,
+                prepend = index == 0,""",
+    """            buildOutbounds(
+                resolvedOutbound = spec,
+                context = configContext.context,
+                prepend = index == 0,""",
+    "CoreConfigManager passes context into resolved outbound construction",
+)
+edit(
+    core_config_manager,
+    """    private fun buildOutbounds(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,""",
+    """    private fun buildOutbounds(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,
+        context: Context,""",
+    "CoreConfigManager buildOutbounds receives context",
+)
+edit(
+    core_config_manager,
+    """            CoreResolvedType.PROXYCHAIN -> handleProxyChainResolvedOutbound(
+                resolvedOutbound = resolvedOutbound,""",
+    """            CoreResolvedType.PROXYCHAIN -> handleProxyChainResolvedOutbound(
+                resolvedOutbound = resolvedOutbound,
+                context = context,""",
+    "CoreConfigManager passes context to proxy-chain builder",
+)
+edit(
+    core_config_manager,
+    """    private fun handleProxyChainResolvedOutbound(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,""",
+    """    private fun handleProxyChainResolvedOutbound(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,
+        context: Context,""",
+    "proxy-chain builder receives context",
+)
+edit(
+    core_config_manager,
+    """        val chainOutbounds = resolvedOutbound.resolvedProfiles
+            .mapNotNull { convertProfile2Outbound(it) }
+            .toMutableList()""",
+    """        val chainEntries = resolvedOutbound.resolvedProfiles.mapNotNull { profile ->
+            convertProfile2Outbound(profile)?.let { outbound -> outbound to profile }
+        }
+        val chainOutbounds = chainEntries.map { it.first }.toMutableList()""",
+    "proxy-chain keeps profile identity paired with each built outbound",
+)
+edit(
+    core_config_manager,
+    """        for (i in 0 until chainOutbounds.size - 1) {
+            chainOutbounds[i].ensureSockopt().dialerProxy = chainOutbounds[i + 1].tag
+        }""",
+    """        var fragmentGuardChecked = 0
+        var fragmentGuardRemoved = 0
+        val guardFragmentOnChain = V2PlasSmartConnectEngine.shouldGuardFragmentInProxyChain(context)
+        for (i in 0 until chainOutbounds.size - 1) {
+            val currentOutbound = chainOutbounds[i]
+            currentOutbound.ensureSockopt().dialerProxy = chainOutbounds[i + 1].tag
+            val sourceProfile = chainEntries[i].second
+            val security = currentOutbound.streamSettings?.security
+            if (guardFragmentOnChain && sourceProfile.finalMask.isNullOrBlank() &&
+                (security == AppConfig.TLS || security == AppConfig.REALITY)
+            ) {
+                fragmentGuardChecked++
+                if (removeAutomaticFragmentFromChainedOutbound(currentOutbound)) {
+                    fragmentGuardRemoved++
+                }
+            }
+        }
+        if (fragmentGuardChecked > 0) {
+            V2PlasSmartConnectEngine.recordFragmentChainGuard(
+                context, fragmentGuardChecked, fragmentGuardRemoved
+            )
+        }""",
+    "Smart Connect removes auto Fragment only from intermediate dialerProxy hops",
+)
+edit(
+    core_config_manager,
+    """    /**
+     * Build and insert a policy-group entry and its balancer metadata.
+     */""",
+    """    /**
+     * Remove only auto-generated TLS/REALITY Fragment and Noise masks from an
+     * intermediate proxy-chain hop. This helper is called only when the source
+     * profile has no user Final Mask JSON; unknown mask types are preserved.
+     */
+    private fun removeAutomaticFragmentFromChainedOutbound(
+        outbound: V2rayConfig.OutboundBean,
+    ): Boolean {
+        val streamSettings = outbound.streamSettings ?: return false
+        val currentMask = streamSettings.finalmask ?: return false
+        val root = JsonUtil.parseString(JsonUtil.toJson(currentMask))
+            ?.takeIf { it.isJsonObject }?.asJsonObject ?: return false
+        var removed = false
+        listOf("tcp", "udp").forEach { scope ->
+            val current = root.get(scope)?.takeIf { it.isJsonArray }?.asJsonArray ?: return@forEach
+            val retained = JsonArray()
+            current.forEach { item ->
+                val type = item.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("type")?.takeIf { it.isJsonPrimitive }?.asString
+                val generatedMask = (scope == "tcp" && type == "fragment") ||
+                    (scope == "udp" && type == "noise")
+                if (generatedMask) {
+                    removed = true
+                } else {
+                    retained.add(item)
+                }
+            }
+            if (retained.size() == 0) root.remove(scope) else root.add(scope, retained)
+        }
+        if (removed) {
+            streamSettings.finalmask = if (root.entrySet().isEmpty()) null else root
+        }
+        return removed
+    }
+
+    /**
+     * Build and insert a policy-group entry and its balancer metadata.
+     */""",
+    "CoreConfigManager adds precise automatic Fragment mask sanitation",
+)
+
+
+# 14) Apply tested DNS resolver ordering to the actual generated Xray config.
+# The runtime override is network-scoped, expires, and never changes MMKV values.
+core_config_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreConfigManager.kt")
+edit(
+    core_config_manager,
+    """        val remoteDns = SettingsManager.getRemoteDnsServers()
+        val domesticDns = SettingsManager.getDomesticDnsServers()""",
+    """        val remoteDns = V2PlasSmartConnectEngine.effectiveDnsServers(
+            configContext.context, "remote", SettingsManager.getRemoteDnsServers()
+        )
+        val domesticDns = V2PlasSmartConnectEngine.effectiveDnsServers(
+            configContext.context, "domestic", SettingsManager.getDomesticDnsServers()
+        )""",
+    "Smart Connect applies network-scoped DNS ordering to the actual Xray config",
+)
+
+# Apply the Fragment policy after the source profile has been converted, so
+# only auto-generated masks can be adapted and custom Final Mask JSON is intact.
+edit(
+    core_config_manager,
+    """            CoreResolvedType.NORMAL -> handleNormalResolvedOutbound(
+                resolvedOutbound = resolvedOutbound,
+                prepend = prepend,""",
+    """            CoreResolvedType.NORMAL -> handleNormalResolvedOutbound(
+                resolvedOutbound = resolvedOutbound,
+                context = context,
+                prepend = prepend,""",
+    "Smart Connect passes context to normal outbound construction",
+)
+edit(
+    core_config_manager,
+    """    private fun handleNormalResolvedOutbound(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,
+        prepend: Boolean,""",
+    """    private fun handleNormalResolvedOutbound(
+        resolvedOutbound: CoreConfigContext.ResolvedOutbound,
+        context: Context,
+        prepend: Boolean,""",
+    "normal outbound builder receives app context",
+)
+edit(
+    core_config_manager,
+    """        outbound.tag = resolvedOutbound.tag
+        if (prepend) {""",
+    """        outbound.tag = resolvedOutbound.tag
+        V2PlasSmartConnectEngine.adaptAutomaticFragment(
+            context, outbound, !profile.finalMask.isNullOrBlank()
+        )
+        if (prepend) {""",
+    "Smart Connect adapts the generated normal outbound Fragment mask",
+)
+edit(
+    core_config_manager,
+    """        if (chainOutbounds.size == 1) {
+            val outbound = chainOutbounds.first()
+            outbound.tag = resolvedOutbound.tag""",
+    """        if (chainOutbounds.size == 1) {
+            val outbound = chainOutbounds.first()
+            val sourceProfile = resolvedOutbound.resolvedProfiles.firstOrNull()
+            if (sourceProfile != null) {
+                V2PlasSmartConnectEngine.adaptAutomaticFragment(
+                    context, outbound, !sourceProfile.finalMask.isNullOrBlank()
+                )
+            }
+            outbound.tag = resolvedOutbound.tag""",
+    "Smart Connect adapts a single-hop proxy-chain outbound",
+)
+edit(
+    core_config_manager,
+    """        if (fragmentGuardChecked > 0) {
+            V2PlasSmartConnectEngine.recordFragmentChainGuard(
+                context, fragmentGuardChecked, fragmentGuardRemoved
+            )
+        }""",
+    """        val finalChainEntry = chainEntries.lastOrNull()
+        if (finalChainEntry != null) {
+            V2PlasSmartConnectEngine.adaptAutomaticFragment(
+                context, finalChainEntry.first, !finalChainEntry.second.finalMask.isNullOrBlank()
+            )
+        }
+        if (fragmentGuardChecked > 0) {
+            V2PlasSmartConnectEngine.recordFragmentChainGuard(
+                context, fragmentGuardChecked, fragmentGuardRemoved
+            )
+        }""",
+    "Smart Connect adapts only the final eligible hop in a proxy chain",
+)
+
+
+# 15) Track the exact upstream and run bounded DNS optimization on connect/handover.
+core_service_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt")
+edit(
+    core_service_manager,
+    "import android.net.ConnectivityManager\n",
+    "import android.net.ConnectivityManager\nimport android.net.Network\n",
+    "CoreServiceManager imports the underlying Network type",
+)
+edit(
+    core_service_manager,
+    """        launchCore(service, vpnInterface)
+        startNetworkMonitor(service)""",
+    """        launchCore(service, vpnInterface)
+        startNetworkMonitor(service)
+        registerSmartConnectSettingsReceiver(service)
+        scheduleSmartConnectDnsOptimization(service)""",
+    "Core start schedules opt-in DNS optimization after the service is ready",
+)
+edit(
+    core_service_manager,
+    "import kotlinx.coroutines.Dispatchers\n",
+    "import kotlinx.coroutines.Dispatchers\nimport kotlinx.coroutines.Job\n",
+    "CoreServiceManager imports Job for cancellable DNS work",
+)
+edit(
+    core_service_manager,
+    "    private var networkMonitor: NetworkMonitor? = null\n",
+    """    private var networkMonitor: NetworkMonitor? = null
+    private var smartConnectSettingsReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var smartConnectUnderlyingNetwork: Network? = null
+    @Volatile
+    private var smartConnectDnsJob: Job? = null
+    private val smartConnectDnsScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    fun currentSmartConnectUnderlyingNetwork(): Network? = smartConnectUnderlyingNetwork
+""",
+    "CoreServiceManager exposes upstream and owns a cancellable DNS task",
+)
+edit(
+    core_service_manager,
+    """        networkMonitor?.unregister()
+        networkMonitor = null
+        currentVpnInterface = null""",
+    """        unregisterSmartConnectSettingsReceiver(service)
+        networkMonitor?.unregister()
+        networkMonitor = null
+        smartConnectDnsJob?.cancel()
+        smartConnectDnsJob = null
+        smartConnectUnderlyingNetwork = null
+        currentVpnInterface = null""",
+    "CoreServiceManager cancels background DNS work on stop",
+)
+edit(
+    core_service_manager,
+    "            onUnderlyingNetworksChanged = { networks -> serviceControl?.get()?.setUnderlyingNetworks(networks) },",
+    """            onUnderlyingNetworksChanged = { networks ->
+                val previous = smartConnectUnderlyingNetwork
+                smartConnectUnderlyingNetwork = networks?.firstOrNull()
+                serviceControl?.get()?.setUnderlyingNetworks(networks)
+                if (previous == null && smartConnectUnderlyingNetwork != null) {
+                    scheduleSmartConnectDnsOptimization(service)
+                }
+            },""",
+    "Smart Connect receives the first upstream and starts DNS optimization",
+)
+edit(
+    core_service_manager,
+    """            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
+            true""",
+    """            LogUtil.i(AppConfig.TAG, "StartCore-Manager: Core reload finished")
+            scheduleSmartConnectDnsOptimization(service, force = true)
+            true""",
+    "Core handover reload triggers new network-scoped DNS optimization",
+)
+edit(
+    core_service_manager,
+    """    /**
+     * Restarts the core in place after the upstream network changed: the service, the notification
+     * and the VPN interface all stay up, so nothing of this is visible.""",
+    """    /**
+     * Run a bounded, opt-in resolver optimization only when the tunnel is ready.
+     * Remote resolvers are measured through the live local Xray SOCKS route and
+     * Domestic resolvers through the exact upstream selected by NetworkMonitor.
+     * Successful results are scoped to that physical network and cached for six hours.
+     */
+    private fun registerSmartConnectSettingsReceiver(service: Service) {
+        if (smartConnectSettingsReceiver != null) return
+        val action = service.packageName + ".action.V2PLAS_SMART_CONNECT_DNS_SETTINGS_CHANGED"
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (!isRunning()) return
+                scheduleSmartConnectDnsOptimization(service, force = true)
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                service, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            smartConnectSettingsReceiver = receiver
+        } catch (e: Exception) {
+            LogUtil.e(AppConfig.TAG, "Smart Connect: unable to register settings receiver", e)
+        }
+    }
+
+    private fun unregisterSmartConnectSettingsReceiver(service: Service) {
+        val receiver = smartConnectSettingsReceiver ?: return
+        smartConnectSettingsReceiver = null
+        try {
+            service.unregisterReceiver(receiver)
+        } catch (e: Exception) {
+            LogUtil.w(AppConfig.TAG, "Smart Connect: unable to unregister settings receiver", e)
+        }
+    }
+
+    private fun scheduleSmartConnectDnsOptimization(service: Service, force: Boolean = false) {
+        if (!V2PlasSmartConnectEngine.isDnsOptimizationEnabled(service)) {
+            smartConnectDnsJob?.cancel()
+            smartConnectDnsJob = null
+            return
+        }
+        if (!force && smartConnectDnsJob?.isActive == true) return
+        smartConnectDnsJob?.cancel()
+        smartConnectDnsJob = smartConnectDnsScope.launch {
+            try {
+                delay(2_500L)
+                if (!isRunning() || !V2PlasSmartConnectEngine.isDnsOptimizationEnabled(service)) return@launch
+
+                var retries = 0
+                while (retries < 5 && V2PlasSmartConnectEngine.currentPhysicalNetwork(service) == null) {
+                    delay(1_000L)
+                    retries++
+                    if (!isRunning() || !V2PlasSmartConnectEngine.isDnsOptimizationEnabled(service)) return@launch
+                }
+
+                val remote = SettingsManager.getRemoteDnsServers()
+                val domestic = SettingsManager.getDomesticDnsServers()
+                val fingerprint = V2PlasSmartConnectEngine.currentPhysicalNetworkFingerprint(service)
+                if (fingerprint == null) {
+                    V2PlasSmartConnectEngine.recordDnsOptimizationAttempt(
+                        service, false, "شبکهٔ بالادستی دقیق برای بهینه‌سازی خودکار DNS مشخص نشد؛ ترتیب اصلی حفظ شد."
+                    )
+                    return@launch
+                }
+                if (remote.isEmpty() && domestic.isEmpty()) {
+                    V2PlasSmartConnectEngine.recordDnsOptimizationAttempt(
+                        service, false, "هیچ Remote یا Domestic DNS پیکربندی‌شده‌ای برای آزمایش وجود ندارد؛ ترتیب فعلی حفظ شد."
+                    )
+                    return@launch
+                }
+                if (!V2PlasSmartConnectEngine.needsDnsOptimization(service, remote, domestic)) return@launch
+
+                val result = V2PlasSmartConnectDnsProbe.optimize(service, remote, domestic)
+                if (!isRunning() || !V2PlasSmartConnectEngine.isDnsOptimizationEnabled(service)) return@launch
+                val stored = result.success && result.networkFingerprint == fingerprint &&
+                    V2PlasSmartConnectEngine.saveDnsOptimization(
+                        service, remote, domestic, result.remoteServers, result.domesticServers,
+                        result.networkFingerprint, result.summary
+                    )
+                if (stored) {
+                    LogUtil.i(AppConfig.TAG, "Smart Connect: DNS optimization stored for the current upstream")
+                } else {
+                    val reason = if (result.networkFingerprint != fingerprint) {
+                        result.summary + " شبکه هنگام ثبت نتیجه تغییر کرد؛ ترتیب اصلی حفظ شد."
+                    } else result.summary
+                    V2PlasSmartConnectEngine.recordDnsOptimizationAttempt(service, false, reason)
+                    LogUtil.w(AppConfig.TAG, "Smart Connect: DNS optimization was not stored: $reason")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                V2PlasSmartConnectEngine.recordDnsOptimizationAttempt(
+                    service, false, "بهینه‌سازی خودکار DNS کامل نشد؛ تنظیمات ذخیره‌شده تغییر نکردند."
+                )
+                LogUtil.e(AppConfig.TAG, "Smart Connect: automatic DNS optimization failed", e)
+            }
+        }
+    }
+
+    /**
+     * Restarts the core in place after the upstream network changed: the service, the notification
+     * and the VPN interface all stay up, so nothing of this is visible.""",
+    "CoreServiceManager adds the bounded automatic DNS optimizer",
 )

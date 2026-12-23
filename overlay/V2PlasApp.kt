@@ -11,10 +11,13 @@ import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
@@ -70,6 +73,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
@@ -690,7 +694,24 @@ fun V2PlasApp(
                     .fillMaxWidth()
                     .consumeWindowInsets(WindowInsets.navigationBars)
             ) {
-                when (tab) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        val direction = if (targetState >= initialState) 1 else -1
+                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(
+                                initialOffsetX = { width -> direction * width / 24 },
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            )) togetherWith
+                            (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                                slideOutHorizontally(
+                                    targetOffsetX = { width -> -direction * width / 32 },
+                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                ))
+                    },
+                    label = "mainTabTransition",
+                ) { visibleTab ->
+                    when (visibleTab) {
                     0 -> HomeScreen(
                         mainViewModel = mainViewModel,
                         uiState = uiState,
@@ -728,6 +749,7 @@ fun V2PlasApp(
                             tab = 0
                         },
                     )
+                    }
                 }
             }
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
@@ -865,7 +887,16 @@ private fun FreeConnectDelayDialog(secondsRemaining: Int) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("آماده‌سازی اتصال رایگان", color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(14.dp))
-                Text("$secondsRemaining", color = Cyan, fontSize = 52.sp, fontWeight = FontWeight.ExtraBold)
+                AnimatedContent(
+                    targetState = secondsRemaining,
+                    transitionSpec = {
+                        (fadeIn(tween(110)) + slideInVertically(tween(130), initialOffsetY = { it / 5 })) togetherWith
+                            (fadeOut(tween(90)) + slideOutVertically(tween(110), targetOffsetY = { -it / 5 }))
+                    },
+                    label = "freeConnectCountdown",
+                ) { value ->
+                    Text("$value", color = Cyan, fontSize = 52.sp, fontWeight = FontWeight.ExtraBold)
+                }
                 Text("پس از پایان شمارش معکوس، VPN متصل می‌شود.", color = TextDim, fontSize = 12.sp)
             }
         }
@@ -1697,12 +1728,34 @@ private fun HomeHeader(
     onHotspotShare: () -> Unit,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val smartConnectInteraction = remember { MutableInteractionSource() }
+    val smartConnectPressed by smartConnectInteraction.collectIsPressedAsState()
+    val smartConnectScale by animateFloatAsState(
+        targetValue = if (smartConnectPressed) 0.91f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "homeSmartConnectButtonScale",
+    )
+    val transferInteraction = remember { MutableInteractionSource() }
+    val transferPressed by transferInteraction.collectIsPressedAsState()
+    val transferScale by animateFloatAsState(
+        targetValue = if (transferPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "homeTransferButtonScale",
+    )
     val hotspotInteraction = remember { MutableInteractionSource() }
     val hotspotPressed by hotspotInteraction.collectIsPressedAsState()
     val hotspotScale by animateFloatAsState(
-        targetValue = if (hotspotPressed) 0.91f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (hotspotPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeHotspotShareButtonScale",
+    )
+    val menuInteraction = remember { MutableInteractionSource() }
+    val menuPressed by menuInteraction.collectIsPressedAsState()
+    val menuScale by animateFloatAsState(
+        targetValue = if (menuPressed) 0.92f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+        label = "homeMenuButtonScale",
     )
     Row(
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
@@ -1739,14 +1792,47 @@ private fun HomeHeader(
             )
         }
         Spacer(modifier = Modifier.weight(1f))
+        // The orange-marked slot from the approved home-screen layout is the
+        // Smart Connect shortcut. It opens settings; it never toggles the engine.
         Box(
             modifier = Modifier
                 .size(44.dp)
+                .graphicsLayer { scaleX = smartConnectScale; scaleY = smartConnectScale }
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.linearGradient(listOf(Color(0x66416FC1), Color(0x664A2D91))))
+                .border(1.dp, Brush.linearGradient(listOf(Color(0xAA9CCBFF), Color(0x668B5CF6))), RoundedCornerShape(14.dp))
+                .clickable(
+                    interactionSource = smartConnectInteraction,
+                    indication = LocalV2PlasTvFocusIndication.current,
+                ) {
+                    context.startActivity(Intent(context, com.v2ray.ang.ui.settings.V2PlasSmartConnectActivity::class.java))
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.size(25.dp)) {
+                // Balanced, filled lightning mark: medium visual weight at 25dp.
+                val bolt = Path().apply {
+                    moveTo(size.width * 0.57f, size.height * 0.07f)
+                    lineTo(size.width * 0.27f, size.height * 0.55f)
+                    lineTo(size.width * 0.47f, size.height * 0.55f)
+                    lineTo(size.width * 0.39f, size.height * 0.93f)
+                    lineTo(size.width * 0.75f, size.height * 0.37f)
+                    lineTo(size.width * 0.54f, size.height * 0.37f)
+                    close()
+                }
+                drawPath(bolt, Color.White)
+            }
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .graphicsLayer { scaleX = transferScale; scaleY = transferScale }
                 .clip(RoundedCornerShape(14.dp))
                 .background(Brush.linearGradient(listOf(Color(0x55316BB0), Color(0x55432B83))))
                 .border(1.dp, Color(0x775B9BFF), RoundedCornerShape(14.dp))
                 .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
+                    interactionSource = transferInteraction,
                     indication = LocalV2PlasTvFocusIndication.current,
                     onClick = onTransfer,
                 ),
@@ -1836,10 +1922,14 @@ private fun HomeHeader(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .graphicsLayer { scaleX = menuScale; scaleY = menuScale }
                     .clip(RoundedCornerShape(14.dp))
                     .background(Brush.linearGradient(listOf(Color(0x442A4E9B), Color(0x443F286F))))
                     .border(1.dp, Color(0x445B9BFF), RoundedCornerShape(14.dp))
-                    .clickable { menuOpen = true },
+                    .clickable(
+                        interactionSource = menuInteraction,
+                        indication = LocalV2PlasTvFocusIndication.current,
+                    ) { menuOpen = true },
                 contentAlignment = Alignment.Center,
             ) {
                 Canvas(modifier = Modifier.size(24.dp)) {
@@ -2103,7 +2193,12 @@ private fun GlassCard(
                 .fillMaxSize()
                 .border(0.7.dp, Color(0x18FFFFFF), shape)
         )
-        Column(modifier = Modifier.padding(14.dp), content = content)
+        Column(
+            modifier = Modifier
+                .animateContentSize(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+                .padding(14.dp),
+            content = content,
+        )
     }
 }
 
