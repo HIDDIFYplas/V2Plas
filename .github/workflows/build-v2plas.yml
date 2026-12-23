@@ -1,6 +1,14 @@
 name: Build V2 Plas
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/build-v2plas.yml"
+      - "overlay/**"
+      - "announcement.json"
+      - "CHANGELOG_1.1.05_FA.md"
   workflow_dispatch:
     inputs:
       change_package:
@@ -154,7 +162,7 @@ jobs:
       # ---------- Rebrand ----------
       - name: Rebrand (applicationId, app name, colors)
         env:
-          CHANGE_PKG: ${{ inputs.change_package }}
+          CHANGE_PKG: ${{ github.event_name == 'push' || inputs.change_package }}
         run: |
           set -e
           cd V2rayNG/app
