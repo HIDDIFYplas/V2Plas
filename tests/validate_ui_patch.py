@@ -16,6 +16,11 @@ WORKFLOW = ROOT / ".github" / "workflows" / "build-v2plas.yml"
 WORKER = ROOT / "worker" / "V2Plas-worker-pages.js"
 HEADERS = ROOT / "public" / "_headers"
 ANNOUNCEMENT_JSON = ROOT / "announcement.json"
+SMART_CONNECT = ROOT / "overlay" / "V2PlasSmartConnectActivity.kt"
+SMART_ENGINE = ROOT / "overlay" / "V2PlasSmartConnectEngine.kt"
+SMART_STORE = ROOT / "overlay" / "V2PlasSmartConnectStore.kt"
+SMART_DNS_PROBE = ROOT / "overlay" / "V2PlasSmartConnectDnsProbe.kt"
+BRAND_ICON = ROOT / "overlay" / "V2PlasBrandMonochrome.xml"
 
 source = APP.read_text(encoding="utf-8")
 repo = REPO.read_text(encoding="utf-8")
@@ -29,6 +34,11 @@ workflow = WORKFLOW.read_text(encoding="utf-8")
 worker = WORKER.read_text(encoding="utf-8")
 headers = HEADERS.read_text(encoding="utf-8")
 announcement_config = ANNOUNCEMENT_JSON.read_text(encoding="utf-8")
+smart_connect = SMART_CONNECT.read_text(encoding="utf-8")
+brand_icon = BRAND_ICON.read_text(encoding="utf-8")
+smart_engine = SMART_ENGINE.read_text(encoding="utf-8")
+smart_store = SMART_STORE.read_text(encoding="utf-8")
+smart_dns_probe = SMART_DNS_PROBE.read_text(encoding="utf-8")
 transfer_activity = (ROOT / "overlay" / "TransferActivity.kt").read_text(encoding="utf-8")
 transfer_protocol = (ROOT / "overlay" / "TransferProtocol.kt").read_text(encoding="utf-8")
 main_import_menu = (ROOT / "overlay" / "MainImportMenu.kt").read_text(encoding="utf-8")
@@ -61,7 +71,7 @@ checks = {
     "announcement does not add timestamp query strings": "?t=" not in announcement,
     "announcement uses the same static Pages base URL as the feed": "V2PlasFeedEndpoint.BASE_URL" in announcement and "raw.githubusercontent.com" not in announcement and "jsdelivr" not in announcement,
     "announcement checks only once every twelve hours": "FETCH_INTERVAL_MS" in announcement and "PREF_LAST_FETCH_ATTEMPT" in announcement,
-    "remote announcement display interval is twelve hours": '"intervalHours": 12' in announcement_config,
+    "configured announcement display interval preserves the user's two-hour choice": '"intervalHours": 2' in announcement_config,
     "free profiles are selected one at a time": "FreeConfigRepository.selectConfig(item)" in source,
     "free profile parsing runs off the main UI thread": "suspend fun selectConfig(item: FreeConfigItem)" in repo and "Dispatchers.IO" in repo,
     "free selection is launched asynchronously by the screen": "selectionScope.launch" in source,
@@ -112,9 +122,29 @@ checks = {
     "no broken legacy architecture suffix parsing remains": 'arch="${base##*_}"' not in workflow,
     "About page keeps source repository button": 'V2PLAS_SOURCE_URL = "https://github.com/HIDDIFYplas/V2Plas"' in about,
     "About page keeps official Telegram button": 'V2PLAS_TELEGRAM_URL = "https://t.me/HIDDIFY_plas"' in about,
-    "version label is 1.1.04 in Android builds": 'versionName = "1.1.04"' in workflow and '1.1.02' not in workflow,
-    "release APK filename carries 1.1.04": 'out/V2-Plas-1.1.04-${arch}.apk' in workflow,
-    "announcement button carries 1.1.04": 'دانلود نسخه 1.1.04' in announcement_config,
+    "version label is 1.1.05 in Android builds": 'versionName = "1.1.05"' in workflow and '1.1.02' not in workflow,
+    "release APK filename carries 1.1.05": 'out/V2-Plas-1.1.05-${arch}.apk' in workflow,
+    "announcement button carries 1.1.05": 'دانلود نسخه 1.1.05' in announcement_config and '/releases/tag/V1.1.05' in announcement_config,
+    "test push is restricted to the isolated development branch": 'develop/1.1.05-baseline-1.1.04' in workflow and 'on:\n  push:' in workflow,
+    "test workflow does not publish on push and publish defaults off": 'default: false' in workflow and "github.repository == 'HIDDIFYplas/V2Plas' && github.event_name == 'workflow_dispatch' && inputs.publish == true" in workflow,
+    "test APKs are retained as a CI artifact": 'actions/upload-artifact@v4' in workflow and 'path: out/*.apk' in workflow,
+    "Smart Connect engine defaults off": 'SmartConnectPrefs.MASTER, false' in smart_connect,
+    "Smart Connect subfeature settings persist independently through the process-safe store": all(x in smart_connect for x in ('NETWORK', 'DNS', 'IPV6', 'FRAGMENT', 'HTTP_PROXY', 'V2PlasSmartConnectStore.preferences', '.putBoolean')),
+    "Smart Connect subfeatures are disabled while master is off": 'enabled = master' in smart_connect,
+    "Smart Connect registers and unregisters a bounded network callback": 'registerDefaultNetworkCallback' in smart_connect and 'unregisterNetworkCallback' in smart_connect,
+    "Smart Connect reads network/DNS metadata without changing upstream settings": 'getNetworkCapabilities' in smart_connect and 'getLinkProperties' in smart_connect and 'MmkvManager.encodeSettings' not in smart_connect,
+    "Smart Connect audits existing Fragment/DNS/IPv6/HTTP Proxy preferences": all(x in smart_connect for x in ('PREF_FRAGMENT_ENABLED', 'PREF_VPN_DNS', 'PREF_IPV6_ENABLED', 'PREF_APPEND_HTTP_PROXY')),
+    "Smart Connect gives DNS, IPv6, Fragment and HTTP Proxy separate toggles": all(x in smart_connect for x in ('title = "تحلیل و بهینه‌سازی خودکار DNS"', 'title = "ارزیابی سازگاری IPv6"', 'title = "سازگاری و تنظیم تطبیقی Fragment"', 'title = "اعتبارسنجی HTTP Proxy"')),
+    "Smart Connect DNS setting writes to its defined persisted preference key": "SmartConnectPrefs.set(context, SmartConnectPrefs.DNS, it)" in smart_connect and "DNS_IP_AUDIT" not in smart_connect,
+    "Smart Connect does not read or monitor network state while master is off": "remember(master)" in smart_connect and "remember(revision, master)" in smart_connect and "DisposableEffect(context, master, network, dns, ipv6)" in smart_connect and "if (!master)" in smart_connect,
+    "Smart Connect states runtime-only recovery and the actual DNS/Fragment/HTTP Proxy behavior": 'Smart Connect تنظیمات دائمی کاربر را تغییر نمی‌دهد' in smart_connect and 'DNSهای Remote و Domestic با مسیرهای جداگانه اندازه‌گیری می‌شوند' in smart_connect and 'محافظ Fragment فقط ماسک‌های خودکار' in smart_connect and 'HTTP Proxy فقط با درگاه معتبر' in smart_connect,
+    "HTTP proxy is not advertised when the local inbound is disabled": "PREF_ENABLE_LOCAL_PROXY" in smart_engine and "PREF_ROOT_LAN_SHARING" in smart_engine and "localProxyEnabled" in smart_engine,
+    "Smart Connect status text animates height changes": "animateContentSize()" in smart_connect,
+    "app-level traffic prioritization limitation is explicit": 'اولویت واقعی پهنای‌باند' in smart_connect and 'ترافیک برنامه‌ها را محدود یا دست‌کاری نمی‌کند' in smart_connect,
+    "Quick Settings and notification icon is a 24dp monochrome vector": 'android:width="24dp"' in brand_icon and 'android:height="24dp"' in brand_icon and 'android:strokeColor="#FFFFFFFF"' in brand_icon,
+    "home Smart Connect shortcut uses approved frame and spring press feedback": 'homeSmartConnectButtonScale' in source and 'V2PlasSmartConnectActivity::class.java' in source and 'smartConnectInteraction' in source,
+    "main tabs use short fade and horizontal slide transitions": "label = \"mainTabTransition\"" in source and "slideInHorizontally" in source and "slideOutHorizontally" in source and "tween(220" in source and "tween(180" in source,
+    "home header action buttons use consistent spring press feedback": all(x in source for x in ('homeTransferButtonScale', 'homeHotspotShareButtonScale', 'homeMenuButtonScale')),
     "server title and import icons use redesigned top bar": (ROOT / "overlay" / "MainTopBar.kt").is_file() and 'title = "کانفیگ‌ها"' in (ROOT / "overlay" / "MainTopBar.kt").read_text(encoding="utf-8"),
     "search is next to title and protocol actions use the pinned enum contract": 'ToolbarActionButton(V2PlasToolbarGlyph.Search' in (ROOT / "overlay" / "MainTopBar.kt").read_text(encoding="utf-8") and 'com.v2ray.ang.enums.EConfigType' in (ROOT / "overlay" / "MainTopBar.kt").read_text(encoding="utf-8") and 'MainAction.ImportManually(type.value)' in (ROOT / "overlay" / "MainTopBar.kt").read_text(encoding="utf-8"),
     "server and home use the same bundled circular country flag component": 'V2PlasFlag(countryCodeFromText("${row.remarks} ${row.profile.server}")' in patch and 'V2PlasFlag(countryCodeFromText(country)' in source and 'modifier.clip(CircleShape)' in flag_icon and 'painterResource(id = flagResource)' in flag_icon and 'scaleX = 1.30f' not in patch,
@@ -178,6 +208,60 @@ top_bar = TOP_BAR.read_text(encoding="utf-8")
 hotspot_proxy_path = ROOT / "overlay" / "HotspotProxyShare.kt"
 hotspot_proxy = hotspot_proxy_path.read_text(encoding="utf-8") if hotspot_proxy_path.is_file() else ""
 checks.update({
+    "Smart Connect preferences use MMKV process-safe settings storage": "MmkvManager.decodeSettingsBool" in smart_store and "MmkvManager.encodeSettings" in smart_store and "v2plas_smart_connect_v1." in smart_store,
+    "legacy Smart Connect SharedPreferences are migrated once": "getSharedPreferences(LEGACY_FILE" in smart_store and "MIGRATION_VERSION" in smart_store and "legacy.all.forEach" in smart_store,
+    "Smart Connect engine and UI no longer use process-local SharedPreferences": "getSharedPreferences(" not in smart_engine and "getSharedPreferences(" not in smart_connect,
+    "master and DNS toggle changes notify the daemon": "notifyDnsSettingsChanged" in smart_connect and "V2PLAS_SMART_CONNECT_DNS_SETTINGS_CHANGED" in smart_store and "registerSmartConnectSettingsReceiver" in patch,
+    "daemon unregisters Smart Connect settings receiver when core stops": "unregisterSmartConnectSettingsReceiver(service)" in patch and "service.unregisterReceiver(receiver)" in patch,
+    "DNS scheduler records missing upstream before needs-optimization early return": patch.index("val fingerprint = V2PlasSmartConnectEngine.currentPhysicalNetworkFingerprint(service)") < patch.index("if (!V2PlasSmartConnectEngine.needsDnsOptimization(service, remote, domestic)) return@launch"),
+    "DNS scheduler reports empty resolver configuration instead of silently appearing never-run": "هیچ Remote یا Domestic DNS پیکربندی‌شده‌ای" in patch,
+    "Smart Connect status panel refreshes daemon telemetry while open": "LaunchedEffect(context, master, dns, ipv6, fragment, httpProxy)" in smart_connect and "delay(1_500L)" in smart_connect,
+    "Smart Connect user IPv6 preference remains runtime-only while diagnostics use process-safe storage": "effectiveIpv6Enabled" in smart_engine and "V2PlasSmartConnectStore.preferences" in smart_engine and "encodeSettings(AppConfig.PREF_IPV6_ENABLED" not in smart_engine,
+    "DNS benchmark bypasses Android cache on API 29+": "DnsResolver.FLAG_NO_CACHE_LOOKUP" in smart_dns_probe and "DnsResolver.FLAG_NO_CACHE_STORE" in smart_dns_probe and "DnsResolver.getInstance().query" in smart_dns_probe,
+    "DNS benchmark selects a validated physical network and excludes VPN": "NET_CAPABILITY_VALIDATED" in smart_dns_probe and "TRANSPORT_VPN" in smart_dns_probe and "network.getAllByName(host)" in smart_dns_probe,
+    "DNS benchmark labels cache-sensitive fallback on older Android": "ممکن است cache روی نتیجه اثر بگذارد" in smart_dns_probe and "Build.VERSION_CODES.Q" in smart_dns_probe,
+    "DNS screen references the correctly packaged physical-network resolver probe": "Remote/Domestic DNS" in smart_connect and "com.v2ray.ang.core.V2PlasSmartConnectDnsProbe.run(context)" in smart_connect,
+    "Fragment chain guard is opt-in and requires user's Fragment setting": "shouldGuardFragmentInProxyChain" in smart_engine and "fragment_audit_enabled" in smart_engine and "PREF_FRAGMENT_ENABLED" in smart_engine,
+    "Fragment chain patch preserves custom Final Mask and removes only auto-generated masks": "sourceProfile.finalMask.isNullOrBlank()" in patch and "removeAutomaticFragmentFromChainedOutbound" in patch and 'type == "fragment"' in patch and 'type == "noise"' in patch,
+    "Fragment chain guard writes execution telemetry": "recordFragmentChainGuard" in smart_engine and "last_fragment_guard_at" in smart_engine and "lastFragmentGuardResult(context)" in smart_connect,
+    "HTTP proxy is attached only with a valid configured port": "effectiveHttpProxyEnabled" in smart_engine and "port in 1..65535" in smart_engine and "recordExecution = true" in patch,
+    "HTTP proxy telemetry explains advisory behavior": "last_http_proxy_decision_at" in smart_engine and "setHttpProxy فقط توصیه‌ای است" in smart_connect,
+    "temporary Smart Connect changes do not persist and rebuild from user settings": "پیکربندی موقت اتصال جاری" in smart_connect and "MMKV بازنویسی نمی‌شوند" in smart_connect,
+    "app traffic management does not claim unsupported bandwidth QoS": "اولویت واقعی پهنای‌باند" in smart_connect and "ترافیک برنامه‌ها را محدود یا دست‌کاری نمی‌کند" in smart_connect,
+    "Smart Connect IPv6 guard fails open when Android cannot verify upstream support": "null -> true" in smart_engine and "catch (_: SecurityException)" in smart_engine and "catch (_: RuntimeException)" in smart_engine,
+    "Smart Connect excludes the VPN interface when detecting upstream IPv6": "TRANSPORT_VPN" in smart_engine and "NET_CAPABILITY_VALIDATED" in smart_engine,
+    "Smart Connect records decisions only when invoked by real VPN/config paths": "recordExecution: Boolean = false" in smart_engine and "recordDecision(context, stage" in smart_engine and "recordExecution = true" in patch,
+    "Smart Connect IPv6 preference telemetry distinguishes preference from IPv6 availability": "IPv6 preference is enabled, but IPv6 itself is disabled" in smart_engine and "return effectiveIpv6Enabled(\n            context, true" in smart_engine,
+    "Smart Connect runtime decision telemetry is best-effort and cannot block VPN startup": "catch (_: RuntimeException)" in smart_engine and "last_runtime_decision_at" in smart_engine and "lastRuntimeDecision(context)" in smart_connect,
+    "Smart Connect UI distinguishes runtime execution from preview": "پیش‌نمایش این صفحه گزارش اجرایی را تغییر نمی‌دهد" in smart_connect,
+    "Smart Connect measures physical-network DNS off the UI thread and describes cache bypass": "V2PlasSmartConnectDnsProbe.run(context)" in smart_connect and "Dispatchers.IO" in smart_connect and "cache bypass" in smart_connect,
+    "Xray DNS optimizer probes configured endpoints using both DoH and UDP": "queryDnsOverHttps" in smart_dns_probe and "queryDnsOverUdp" in smart_dns_probe and "application/dns-message" in smart_dns_probe and "DatagramSocket" in smart_dns_probe,
+    "Remote DNS is measured over the local Xray SOCKS path, not the physical resolver path": "rankRemoteServersViaLocalSocks" in smart_dns_probe and "URL(endpoint).openConnection(loopbackProxy)" in smart_dns_probe and "SettingsManager.getSocksPort()" in smart_dns_probe,
+    "Remote DNS keeps original order when the proxy route is unavailable or uses credentials": "SOCKS/Xray" in smart_dns_probe and "SettingsManager.getSocksUsername()" in smart_dns_probe and "ترتیب فعلی حفظ شد" in smart_dns_probe,
+    "DNS direct probes use the exact NetworkMonitor upstream rather than Wi-Fi priority guesses": "currentPhysicalNetwork(context)" in smart_dns_probe and "شبکهٔ بالادستی دقیق مشخص نیست" in smart_dns_probe and "candidates.singleOrNull()" in smart_dns_probe and "smartConnectUnderlyingNetwork = networks?.firstOrNull()" in patch,
+    "DNS optimizer never falls back to another single link when a tracked upstream is invalid": "trackedUpstream != null -> candidates.firstOrNull { it.network == trackedUpstream }" in smart_dns_probe,
+    "Smart Connect does not fall back to another physical network when a tracked upstream exists": "currentSmartConnectUnderlyingNetwork()" in smart_engine and "activeIsVpn" in smart_engine and "trackedUpstream != null -> selectedByTracked" in smart_engine,
+    "IPv6 validation checks only the exact selected upstream network": "val upstream = currentPhysicalNetwork(context)" in smart_engine and "manager.getLinkProperties(upstream)" in smart_engine and "manager.allNetworks" not in smart_engine[smart_engine.index("private fun hasValidatedUnderlyingIpv6"):],
+    "automatic DNS optimization is scheduled after core start, first upstream callback and handover reload": "scheduleSmartConnectDnsOptimization(service)" in patch and "V2PlasSmartConnectDnsProbe.optimize(service, remote, domestic)" in patch and "smartConnectDnsJob?.cancel()" in patch and "Core start schedules opt-in DNS optimization" in patch,
+    "automatic DNS optimization is opt-in and uses network-scoped six-hour cache": "isDnsOptimizationEnabled(service)" in patch and "needsDnsOptimization(service, remote, domestic)" in patch and "DNS_OPTIMIZATION_TTL_MS" in smart_engine,
+    "failed DNS attempts are recorded without overwriting user resolver preferences": "recordDnsOptimizationAttempt" in smart_engine and "dns_last_attempt_summary" in smart_engine and "SettingsManager.getRemoteDnsServers()" in patch,
+    "Xray DNS optimizer keeps all configured servers and ranks only successful probes": "servers.filterNot { it in ranked }" in smart_dns_probe and "times.size < 2" in smart_dns_probe,
+    "Xray DNS overrides are tied to the exact user list, physical network and TTL": "effectiveDnsServers" in smart_engine and "currentPhysicalNetworkFingerprint" in smart_engine and "DNS_OPTIMIZATION_TTL_MS" in smart_engine and "isPermutation" in smart_engine,
+    "actual Xray DNS generation consumes runtime-only optimized resolver order": "effectiveDnsServers(" in patch and '"remote"' in patch and '"domestic"' in patch,
+    "DNS optimization UI runs configured resolver tests off the main thread": "V2PlasSmartConnectDnsProbe.optimize(context, remote, domestic)" in smart_connect and "withContext(Dispatchers.IO)" in smart_connect,
+    "Fragment adaptation is runtime-only and preserves custom Final Mask": "adaptAutomaticFragment" in smart_engine and "sourceHasCustomFinalMask" in smart_engine and "Stored settings were not changed" in smart_engine,
+    "Fragment adaptation is constrained to generated TLS/REALITY masks and validated networks": "stream.security != AppConfig.TLS" in smart_engine and "findValidatedPhysicalNetwork" in smart_engine,
+    "Fragment scalar maxSplit values are clamped for constrained links": "range.first > newMax" in smart_engine and "range.second > newMax" in smart_engine,
+    "Fragment length scalar values are bounded by link MTU": "range.first >= lengthCap" in smart_engine and "links.mtu" in smart_engine,
+    "normal and final proxy-chain outbounds receive the adaptive Fragment policy": "adaptAutomaticFragment(" in patch and "finalChainEntry" in patch and "!profile.finalMask.isNullOrBlank()" in patch and "!sourceProfile.finalMask.isNullOrBlank()" in patch and "!finalChainEntry.second.finalMask.isNullOrBlank()" in patch,
+    "Smart Connect audits existing Fragment parameters without changing them": all(x in smart_connect for x in ("fragmentPackets", "fragmentLength", "fragmentInterval", "fragmentMaxSplit")),
+    "settings cards use event-driven content-size animation": "animateContentSize()" in patch and "animateContentSize" in patch,
+    "main glass cards animate only when their content size changes": "animateContentSize(animationSpec = spring" in (ROOT / "overlay" / "V2PlasApp.kt").read_text(encoding="utf-8"),
+    "free-connect countdown uses a short directional transition": 'label = "freeConnectCountdown"' in (ROOT / "overlay" / "V2PlasApp.kt").read_text(encoding="utf-8"),
+    "hotspot proxy dialog animates expanded status content": "Column(\n                modifier = Modifier.animateContentSize()" in hotspot_proxy and "Modifier.fillMaxWidth().animateContentSize()" in hotspot_proxy,
+    "Fragment audit checks the actually selected profile and warns on composite/final-mask configs": all(x in smart_connect for x in ("SmartSelectedProfileAudit.read()", "POLICYGROUP", "PROXYCHAIN", "dialerProxy", "Final Mask")),
+    "Smart Connect audits domestic DNS separately from remote and VPN DNS": "AppConfig.PREF_DOMESTIC_DNS" in smart_connect and "Domestic / Direct DNS" in smart_connect,
+    "Smart Connect documents upstream handover recovery and Android 8 limitation": "Build.VERSION_CODES.P" in smart_connect and "مستقل از Smart Connect" in smart_connect and "Android 8/8.1" in smart_connect,
     "hotspot-share button is on the home screen beside the TV transfer button": "onHotspotShare = onHotspotShare" in source and "homeHotspotShareButtonScale" in source and "onClick = onHotspotShare" in source and source.index("onTransfer: () -> Unit") < source.index("onHotspotShare: () -> Unit"),
     "hotspot dialog is hosted by the V2 Plas home root and reads actual VPN state": "var showHotspotProxyShare by rememberSaveable" in source and "isVpnConnected = uiState.isRunning" in source and "HotspotProxyShareDialog(" in source,
     "hotspot share action is no longer shown on the servers folder toolbar": "V2PlasToolbarGlyph.HotspotShare" not in top_bar and "onHotspotShare" not in top_bar and "onHotspotShare" not in patch,
