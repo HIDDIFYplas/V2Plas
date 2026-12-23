@@ -8,9 +8,9 @@ on:
         type: boolean
         default: true
       publish:
-        description: "Publish the APK to the public Releases page (leave off for test builds)"
+        description: "Publish V2 Plas 1.1.05 publicly (requires the permanent signing key)"
         type: boolean
-        default: true
+        default: false
 
 jobs:
   build:
@@ -184,7 +184,7 @@ jobs:
 
           # Set the first public V2 Plas release label.
           # The About screen reads BuildConfig.VERSION_NAME, so it updates automatically.
-          sed -i -E 's/versionName = "[^"]+"/versionName = "1.1.04"/' "$GRADLE_FILE"
+          sed -i -E 's/versionName = "[^"]+"/versionName = "1.1.05"/' "$GRADLE_FILE"
           grep -n "versionName = " "$GRADLE_FILE" | head -3
 
           # make every build a higher version so it installs over the previous one
@@ -624,7 +624,11 @@ jobs:
             K_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             echo "Signing with your permanent key."
           else
-            echo "::warning::No signing secrets found. Using a TEMPORARY key. Future builds will NOT be installable as updates over this one."
+            if [ "${{ inputs.publish }}" = "true" ]; then
+              echo "::error::A public 1.1.05 release requires the permanent signing secrets. Configure KEYSTORE_BASE64 and KEYSTORE_PASSWORD before publishing."
+              exit 1
+            fi
+            echo "::warning::No signing secrets found. Using a TEMPORARY key for review only; this APK is not update-compatible with the production-signed app."
             KS_PASS="v2plas-temp-pass"; K_ALIAS="v2plas"; K_PASS="v2plas-temp-pass"
             keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" \
               -alias "$K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
@@ -645,7 +649,7 @@ jobs:
               *_universal) arch="universal" ;;
               *) arch="universal" ;;
             esac
-            out_apk="out/V2-Plas-1.1.04-${arch}.apk"
+            out_apk="out/V2-Plas-1.1.05-${arch}.apk"
             echo "Signing: $apk -> $out_apk"
             "$BT/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
             KS_PASS="$KS_PASS" K_PASS="$K_PASS" "$BT/apksigner" sign \
@@ -667,14 +671,22 @@ jobs:
           ls -la out
           rm -f "$RUNNER_TEMP/release.jks"
 
+      - name: Upload signed APKs for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: V2-Plas-1.1.05-build-${{ github.run_number }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Publish APK to GitHub Releases (public download)
-        if: ${{ inputs.publish }}
+        if: ${{ github.repository == 'HIDDIFYplas/V2Plas' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.publish == true }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           VERSION=$(grep -oE 'versionName = "[^"]+"' V2rayNG/app/build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tr -d '"' || true)
-          TAG="build-${GITHUB_RUN_NUMBER}"
+          TAG="V1.1.05"
 
           FILES=$(find out -maxdepth 1 -type f -name "*.apk" -print | sort)
           APK_COUNT=$(printf '%s\n' "$FILES" | grep -c '\.apk$' || true)
@@ -692,7 +704,7 @@ jobs:
 
           Telegram: @HIDDIFY_plas"
 
-          gh release create "$TAG" $FILES --repo "$GITHUB_REPOSITORY" \
-            --title "V2 Plas ${VERSION:-} (build ${GITHUB_RUN_NUMBER})" \
+          gh release create "$TAG" $FILES --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "V2 Plas 1.1.05 (build ${GITHUB_RUN_NUMBER})" \
             --notes "$NOTES" --latest
           echo "Published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"

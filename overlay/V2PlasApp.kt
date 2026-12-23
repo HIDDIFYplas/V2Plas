@@ -1810,17 +1810,50 @@ private fun HomeHeader(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(25.dp)) {
-                // Balanced, filled lightning mark: medium visual weight at 25dp.
-                val bolt = Path().apply {
-                    moveTo(size.width * 0.57f, size.height * 0.07f)
-                    lineTo(size.width * 0.27f, size.height * 0.55f)
-                    lineTo(size.width * 0.47f, size.height * 0.55f)
-                    lineTo(size.width * 0.39f, size.height * 0.93f)
-                    lineTo(size.width * 0.75f, size.height * 0.37f)
-                    lineTo(size.width * 0.54f, size.height * 0.37f)
-                    close()
+                val stroke = 1.65.dp.toPx()
+                val w = size.width
+                val h = size.height
+                val wifiOuter = Path().apply {
+                    moveTo(w * .19f, h * .30f)
+                    cubicTo(w * .36f, h * .10f, w * .64f, h * .10f, w * .81f, h * .30f)
                 }
-                drawPath(bolt, Color.White)
+                val wifiInner = Path().apply {
+                    moveTo(w * .34f, h * .39f)
+                    cubicTo(w * .43f, h * .29f, w * .57f, h * .29f, w * .66f, h * .39f)
+                }
+                val brain = Path().apply {
+                    moveTo(w * .50f, h * .43f)
+                    cubicTo(w * .39f, h * .34f, w * .27f, h * .43f, w * .29f, h * .56f)
+                    cubicTo(w * .17f, h * .69f, w * .31f, h * .86f, w * .44f, h * .82f)
+                    cubicTo(w * .48f, h * .87f, w * .52f, h * .87f, w * .56f, h * .82f)
+                    cubicTo(w * .70f, h * .86f, w * .83f, h * .69f, w * .71f, h * .56f)
+                    cubicTo(w * .73f, h * .43f, w * .61f, h * .34f, w * .50f, h * .43f)
+                }
+                val brainFold = Path().apply {
+                    moveTo(w * .50f, h * .43f)
+                    cubicTo(w * .47f, h * .53f, w * .53f, h * .59f, w * .50f, h * .79f)
+                }
+                val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                drawPath(wifiOuter, Color.White, style = style)
+                drawPath(wifiInner, Color.White, style = style)
+                drawPath(brain, Color.White, style = style)
+                drawPath(brainFold, Color.White.copy(alpha = .92f), style = style)
+                // Small gear marker at the lower-right of the intelligence symbol.
+                val gearCenter = Offset(w * .77f, h * .77f)
+                drawCircle(Color.White, radius = w * .105f, center = gearCenter, style = Stroke(stroke * .9f))
+                drawCircle(Color.White, radius = w * .035f, center = gearCenter)
+                for (i in 0 until 6) {
+                    val angle = Math.toRadians(i * 60.0)
+                    val dx = kotlin.math.cos(angle).toFloat()
+                    val dy = kotlin.math.sin(angle).toFloat()
+                    drawLine(
+                        Color.White,
+                        gearCenter + Offset(dx * w * .11f, dy * w * .11f),
+                        gearCenter + Offset(dx * w * .16f, dy * w * .16f),
+                        stroke * .9f,
+                        StrokeCap.Round,
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
