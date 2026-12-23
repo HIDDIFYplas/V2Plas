@@ -698,15 +698,15 @@ fun V2PlasApp(
                     targetState = tab,
                     transitionSpec = {
                         val direction = if (targetState >= initialState) 1 else -1
-                        (fadeIn(tween(190, easing = FastOutSlowInEasing)) +
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                             slideInHorizontally(
-                                initialOffsetX = { width -> direction * width / 24 },
-                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                initialOffsetX = { width -> direction * width / 22 },
+                                animationSpec = tween(270, easing = FastOutSlowInEasing),
                             )) togetherWith
-                            (fadeOut(tween(130, easing = FastOutSlowInEasing)) +
+                            (fadeOut(tween(160, easing = FastOutSlowInEasing)) +
                                 slideOutHorizontally(
-                                    targetOffsetX = { width -> -direction * width / 32 },
-                                    animationSpec = tween(180, easing = FastOutSlowInEasing),
+                                    targetOffsetX = { width -> -direction * width / 30 },
+                                    animationSpec = tween(210, easing = FastOutSlowInEasing),
                                 ))
                     },
                     label = "mainTabTransition",
@@ -890,8 +890,10 @@ private fun FreeConnectDelayDialog(secondsRemaining: Int) {
                 AnimatedContent(
                     targetState = secondsRemaining,
                     transitionSpec = {
-                        (fadeIn(tween(110)) + slideInVertically(tween(130), initialOffsetY = { it / 5 })) togetherWith
-                            (fadeOut(tween(90)) + slideOutVertically(tween(110), targetOffsetY = { -it / 5 }))
+                        (fadeIn(tween(150, easing = FastOutSlowInEasing)) +
+                            slideInVertically(tween(180, easing = FastOutSlowInEasing), initialOffsetY = { it / 5 })) togetherWith
+                            (fadeOut(tween(120, easing = FastOutSlowInEasing)) +
+                                slideOutVertically(tween(150, easing = FastOutSlowInEasing), targetOffsetY = { -it / 5 }))
                     },
                     label = "freeConnectCountdown",
                 ) { value ->
@@ -1529,8 +1531,8 @@ private fun HomeScreen(
                             )
                         )
                         val tapScale by animateFloatAsState(
-                            targetValue = if (pingTesting) 0.97f else 1f,
-                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+                            targetValue = if (pingTesting) 0.98f else 1f,
+                            animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
                             label = "pingRowSpring",
                         )
                         Row(
@@ -1703,8 +1705,14 @@ private fun AnimatedTimerUnit(value: String, slotWidth: androidx.compose.ui.unit
         AnimatedContent(
             targetState = value,
             transitionSpec = {
-                (slideInVertically { it / 3 } + fadeIn(tween(160))) togetherWith
-                    (slideOutVertically { -it / 3 } + fadeOut(tween(120)))
+                (slideInVertically(
+                    animationSpec = tween(210, easing = FastOutSlowInEasing),
+                    initialOffsetY = { it / 4 },
+                ) + fadeIn(tween(190, easing = FastOutSlowInEasing))) togetherWith
+                    (slideOutVertically(
+                        targetOffsetY = { -it / 4 },
+                        animationSpec = tween(160, easing = FastOutSlowInEasing),
+                    ) + fadeOut(tween(145, easing = FastOutSlowInEasing)))
             },
             label = "timerDigitRoll",
         ) { current ->
@@ -1732,28 +1740,28 @@ private fun HomeHeader(
     val smartConnectInteraction = remember { MutableInteractionSource() }
     val smartConnectPressed by smartConnectInteraction.collectIsPressedAsState()
     val smartConnectScale by animateFloatAsState(
-        targetValue = if (smartConnectPressed) 0.91f else 1f,
+        targetValue = if (smartConnectPressed) 0.94f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeSmartConnectButtonScale",
     )
     val transferInteraction = remember { MutableInteractionSource() }
     val transferPressed by transferInteraction.collectIsPressedAsState()
     val transferScale by animateFloatAsState(
-        targetValue = if (transferPressed) 0.92f else 1f,
+        targetValue = if (transferPressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeTransferButtonScale",
     )
     val hotspotInteraction = remember { MutableInteractionSource() }
     val hotspotPressed by hotspotInteraction.collectIsPressedAsState()
     val hotspotScale by animateFloatAsState(
-        targetValue = if (hotspotPressed) 0.92f else 1f,
+        targetValue = if (hotspotPressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeHotspotShareButtonScale",
     )
     val menuInteraction = remember { MutableInteractionSource() }
     val menuPressed by menuInteraction.collectIsPressedAsState()
     val menuScale by animateFloatAsState(
-        targetValue = if (menuPressed) 0.92f else 1f,
+        targetValue = if (menuPressed) 0.95f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeMenuButtonScale",
     )
@@ -1810,50 +1818,39 @@ private fun HomeHeader(
             contentAlignment = Alignment.Center,
         ) {
             Canvas(modifier = Modifier.size(25.dp)) {
-                val stroke = 1.65.dp.toPx()
+                // Custom vector lightning glyph, proportioned for the existing 44dp button.
                 val w = size.width
                 val h = size.height
-                val wifiOuter = Path().apply {
-                    moveTo(w * .19f, h * .30f)
-                    cubicTo(w * .36f, h * .10f, w * .64f, h * .10f, w * .81f, h * .30f)
+                val bolt = Path().apply {
+                    moveTo(w * 0.61f, h * 0.06f)
+                    lineTo(w * 0.25f, h * 0.53f)
+                    quadraticTo(w * 0.23f, h * 0.57f, w * 0.29f, h * 0.57f)
+                    lineTo(w * 0.46f, h * 0.57f)
+                    lineTo(w * 0.38f, h * 0.94f)
+                    quadraticTo(w * 0.37f, h * 0.99f, w * 0.42f, h * 0.95f)
+                    lineTo(w * 0.77f, h * 0.43f)
+                    quadraticTo(w * 0.80f, h * 0.38f, w * 0.73f, h * 0.38f)
+                    lineTo(w * 0.56f, h * 0.38f)
+                    lineTo(w * 0.66f, h * 0.10f)
+                    quadraticTo(w * 0.68f, h * 0.04f, w * 0.61f, h * 0.06f)
+                    close()
                 }
-                val wifiInner = Path().apply {
-                    moveTo(w * .34f, h * .39f)
-                    cubicTo(w * .43f, h * .29f, w * .57f, h * .29f, w * .66f, h * .39f)
-                }
-                val brain = Path().apply {
-                    moveTo(w * .50f, h * .43f)
-                    cubicTo(w * .39f, h * .34f, w * .27f, h * .43f, w * .29f, h * .56f)
-                    cubicTo(w * .17f, h * .69f, w * .31f, h * .86f, w * .44f, h * .82f)
-                    cubicTo(w * .48f, h * .87f, w * .52f, h * .87f, w * .56f, h * .82f)
-                    cubicTo(w * .70f, h * .86f, w * .83f, h * .69f, w * .71f, h * .56f)
-                    cubicTo(w * .73f, h * .43f, w * .61f, h * .34f, w * .50f, h * .43f)
-                }
-                val brainFold = Path().apply {
-                    moveTo(w * .50f, h * .43f)
-                    cubicTo(w * .47f, h * .53f, w * .53f, h * .59f, w * .50f, h * .79f)
-                }
-                val style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                drawPath(wifiOuter, Color.White, style = style)
-                drawPath(wifiInner, Color.White, style = style)
-                drawPath(brain, Color.White, style = style)
-                drawPath(brainFold, Color.White.copy(alpha = .92f), style = style)
-                // Small gear marker at the lower-right of the intelligence symbol.
-                val gearCenter = Offset(w * .77f, h * .77f)
-                drawCircle(Color.White, radius = w * .105f, center = gearCenter, style = Stroke(stroke * .9f))
-                drawCircle(Color.White, radius = w * .035f, center = gearCenter)
-                for (i in 0 until 6) {
-                    val angle = Math.toRadians(i * 60.0)
-                    val dx = kotlin.math.cos(angle).toFloat()
-                    val dy = kotlin.math.sin(angle).toFloat()
-                    drawLine(
-                        Color.White,
-                        gearCenter + Offset(dx * w * .11f, dy * w * .11f),
-                        gearCenter + Offset(dx * w * .16f, dy * w * .16f),
-                        stroke * .9f,
-                        StrokeCap.Round,
-                    )
-                }
+                drawPath(
+                    path = bolt,
+                    brush = Brush.linearGradient(
+                        colors = listOf(Color(0xFFFFFFFF), Color(0xFFBDEBFF), Color(0xFF78A9FF)),
+                        start = Offset(w * 0.28f, h * 0.08f),
+                        end = Offset(w * 0.76f, h * 0.94f),
+                    ),
+                )
+                // Thin highlight adds depth without a bitmap or blur layer.
+                drawLine(
+                    color = Color.White.copy(alpha = 0.62f),
+                    start = Offset(w * 0.57f, h * 0.18f),
+                    end = Offset(w * 0.43f, h * 0.43f),
+                    strokeWidth = 1.1.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
             }
         }
         Spacer(modifier = Modifier.width(8.dp))
@@ -2008,8 +2005,8 @@ private fun ServerCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
-        targetValue = if (pressed) 0.970f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = if (pressed) 0.975f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "homeServerStripSpring",
     )
     val reveal by animateFloatAsState(
@@ -2228,7 +2225,7 @@ private fun GlassCard(
         )
         Column(
             modifier = Modifier
-                .animateContentSize(animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium))
+                .animateContentSize(animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow))
                 .padding(14.dp),
             content = content,
         )
@@ -2336,7 +2333,7 @@ private fun PowerButton(
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     val glowModeColor by animateColorAsState(
         targetValue = if (autoMode) Color(0xFFFFD15A) else Accent,
-        animationSpec = tween(380),
+        animationSpec = tween(460, easing = FastOutSlowInEasing),
         label = "smartSelectGlowColor",
     )
     val interactionSource = remember { MutableInteractionSource() }
@@ -2456,16 +2453,19 @@ private fun RunningRing(connecting: Boolean) {
         initialValue = 0f,
         targetValue = 360f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (connecting) 1500 else 5200, easing = LinearEasing),
+            animation = tween(durationMillis = if (connecting) 1700 else 5600, easing = LinearEasing),
             repeatMode = RepeatMode.Restart,
         ),
         label = "angle",
     )
     val pulse by transition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = if (connecting) 1.035f else 1.0f,
+        initialValue = 0.975f,
+        targetValue = if (connecting) 1.03f else 1.015f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (connecting) 850 else 2200),
+            animation = tween(
+                durationMillis = if (connecting) 1000 else 2500,
+                easing = FastOutSlowInEasing,
+            ),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "pulse",
@@ -2487,7 +2487,7 @@ private fun RunningRing(connecting: Boolean) {
 private fun PowerGlyph(color: Color, connected: Boolean) {
     val morph by animateFloatAsState(
         targetValue = if (connected) 1f else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "powerToCheckMorph",
     )
     Canvas(modifier = Modifier.size(56.dp)) {
@@ -2558,7 +2558,7 @@ private fun MovingTransferArrow(up: Boolean, color: Color) {
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 720, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 840, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "transferArrowProgress",
@@ -2760,13 +2760,13 @@ private fun NavItem(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val iconScale by animateFloatAsState(
-        targetValue = when { pressed -> 0.92f; selected -> 1.10f; else -> 1f },
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        targetValue = when { pressed -> 0.95f; selected -> 1.08f; else -> 1f },
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
         label = "navItemScale",
     )
     val glowAlpha by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = tween(300),
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
         label = "navGlowAlpha",
     )
     Column(

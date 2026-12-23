@@ -183,7 +183,7 @@ private fun SubscriptionProgress(fraction: Float, warning: Boolean, modifier: Mo
     val target = fraction.coerceIn(0f, 1f)
     val progress by animateFloatAsState(
         targetValue = target,
-        animationSpec = tween(650, easing = FastOutSlowInEasing),
+        animationSpec = tween(760, easing = FastOutSlowInEasing),
         label = "subscriptionUsageProgress",
     )
     val track = RoundedCornerShape(50)
