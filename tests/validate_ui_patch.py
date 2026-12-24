@@ -12,6 +12,8 @@ SERVICE_MONITOR = ROOT / "overlay" / "FreeQuotaServiceMonitor.kt"
 PATCH = ROOT / "overlay" / "patch.py"
 FLAG_ICON = ROOT / "overlay" / "FlagIcon.kt"
 ABOUT = ROOT / "overlay" / "AboutActivity.kt"
+SEASON_THEME = ROOT / "overlay" / "SeasonTheme.kt"
+APPLY_THEME = ROOT / "themes" / "apply_theme.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "build-v2plas.yml"
 WORKER = ROOT / "worker" / "V2Plas-worker-pages.js"
 HEADERS = ROOT / "public" / "_headers"
@@ -30,6 +32,8 @@ service_monitor = SERVICE_MONITOR.read_text(encoding="utf-8")
 patch = PATCH.read_text(encoding="utf-8")
 flag_icon = FLAG_ICON.read_text(encoding="utf-8")
 about = ABOUT.read_text(encoding="utf-8")
+season_theme = SEASON_THEME.read_text(encoding="utf-8")
+apply_theme = APPLY_THEME.read_text(encoding="utf-8")
 workflow = WORKFLOW.read_text(encoding="utf-8")
 worker = WORKER.read_text(encoding="utf-8")
 headers = HEADERS.read_text(encoding="utf-8")
@@ -52,6 +56,10 @@ checks = {
     "free connection attempts are cache-only": "val payload = FreeConfigRepository.cachedResult()" in source and "FreeConfigRepository.fetch()" not in source,
     "Worker API URL was removed from Android": "/api/public/configs" not in repo and "workers.dev" not in repo,
     "static feed endpoint is injected by the workflow": "__V2PLAS_FEED_BASE_URL__" in endpoint and "vars.V2PLAS_FEED_BASE_URL" in workflow,
+    "seasonal theme reads from the same static feed base as announcements": "V2PlasFeedEndpoint.BASE_URL" in season_theme and '"/seasonal-theme.json"' in season_theme and "THEME_URL" not in apply_theme,
+    "seasonal theme refreshes from the shared feed every five minutes": "SeasonTheme.refresh(uiState.isRunning)" in apply_theme and "delay(5L * 60L * 1000L)" in apply_theme,
+    "snow caps are visibly thicker on small and full-size buttons": "if (small) 10.dp.toPx() else 15.dp.toPx()" in season_theme and "val left = 0f" in season_theme and "val right = size.width" in season_theme and "val edgeCoverage = 0.58f" in season_theme and ".graphicsLayer { clip = false }" in season_theme and "snowCornerOverhang(snowDepth, snowSeed)" in season_theme,
+    "snow caps use stable per-control asymmetric drift, soft contact shading and denser corner glints": "val snowSeed = remember(theme, small, accent) { Random.nextInt() }" in season_theme and "val favorsLeft = random.nextBoolean()" in season_theme and "val sideBias = if (favorsLeft) 1f - t else t" in season_theme and "snowShape(depth * 0.12f)" in season_theme and "drawPath(\n        ridge" in season_theme and "repeat(8)" in season_theme,
     "feed endpoint is HTTPS-validated by build workflow": "V2PLAS_FEED_BASE_URL must be a valid HTTPS" in workflow,
     "feed attempts are persisted before direct network I/O": repo.index("PREF_LAST_ATTEMPT, nowMillis.toString()") < repo.index("manifestUrl.openConnection()"),
     "feed checks are rate-limited after success": "SUCCESS_INTERVAL_MS = 15L * 60L * 1000L" in repo and "PREF_LAST_ATTEMPT" in repo and "6L * 60L * 60L * 1000L" not in repo,
@@ -126,7 +134,7 @@ checks = {
     "release APK filename carries 1.1.05": 'out/V2-Plas-1.1.05-${arch}.apk' in workflow,
     "announcement button carries 1.1.05": 'دانلود نسخه 1.1.05' in announcement_config and '/releases/tag/V1.1.05' in announcement_config,
     "test push is restricted to the isolated development branch": 'develop/1.1.05-baseline-1.1.04' in workflow and 'on:\n  push:' in workflow,
-    "test workflow does not publish on push and publish defaults off": 'default: false' in workflow and "github.repository == 'HIDDIFYplas/V2Plas' && github.event_name == 'workflow_dispatch' && inputs.publish == true" in workflow,
+    "test workflow does not publish on push and publish defaults off": 'default: false' in workflow and "if: ${{ (github.repository == 'HIDDIFYplas/V2Plas' || github.repository == 'HIDDIFYplas/V2-Plas_test1') && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}" in workflow and "if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop/1.1.05-baseline-1.1.04' }}" not in workflow,
     "test APKs are retained as a CI artifact": 'actions/upload-artifact@v4' in workflow and 'path: out/*.apk' in workflow,
     "Smart Connect engine defaults off": 'SmartConnectPrefs.MASTER, false' in smart_connect,
     "Smart Connect subfeature settings persist independently through the process-safe store": all(x in smart_connect for x in ('NETWORK', 'DNS', 'IPV6', 'FRAGMENT', 'HTTP_PROXY', 'V2PlasSmartConnectStore.preferences', '.putBoolean')),

@@ -11,7 +11,7 @@ on:
         type: boolean
         default: true
       publish:
-        description: "Publish V2 Plas 1.1.05 publicly (requires the permanent signing key)"
+        description: "Publish APK publicly; the test repository can use a temporary signing key"
         type: boolean
         default: false
 
@@ -98,6 +98,9 @@ jobs:
           if [ -f plas/overlay/patch.py ]; then
             python3 plas/overlay/patch.py
           fi
+
+      - name: Install seasonal theme layer (visual-only)
+        run: python3 plas/themes/apply_theme.py
 
       - name: Configure static feed endpoint
         env:
@@ -606,6 +609,7 @@ jobs:
 
       # ---------- Sign ----------
       - name: Sign APK
+        id: sign_apks
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -626,17 +630,19 @@ jobs:
             K_ALIAS="${KEY_ALIAS:-v2plas}"
             K_PASS="${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
             echo "Signing with your permanent key."
+            echo "signing_mode=permanent" >> "$GITHUB_OUTPUT"
           else
-            if [ "${{ inputs.publish }}" = "true" ]; then
-              echo "::error::A public 1.1.05 release requires the permanent signing secrets. Configure KEYSTORE_BASE64 and KEYSTORE_PASSWORD before publishing."
+            if [ "${{ inputs.publish }}" = "true" ] && [ "${{ github.repository }}" != "HIDDIFYplas/V2-Plas_test1" ]; then
+              echo "::error::Public releases from the production repository require the permanent signing secrets."
               exit 1
             fi
-            echo "::warning::No signing secrets found. Using a TEMPORARY key for review only; this APK is not update-compatible with the production-signed app."
+            echo "::warning::No signing secrets found. Using a TEMPORARY key. APK updates will not be compatible with APKs signed by the production key or a different temporary key."
+            echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
             KS_PASS="v2plas-temp-pass"; K_ALIAS="v2plas"; K_PASS="v2plas-temp-pass"
             keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" \
               -alias "$K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$KS_PASS" -keypass "$K_PASS" \
-              -dname "CN=V2 Plas, O=V2 Plas, C=IR"
+              -dname "CN=V2 Plas Test, O=V2 Plas, C=IR"
           fi
 
           mkdir -p out
@@ -676,6 +682,7 @@ jobs:
 
       - name: Upload signed APKs for review
         uses: actions/upload-artifact@v4
+        continue-on-error: true # GitHub artifact quota must not block APK Release publishing.
         with:
           name: V2-Plas-1.1.05-build-${{ github.run_number }}
           path: out/*.apk
@@ -683,13 +690,19 @@ jobs:
           retention-days: 14
 
       - name: Publish APK to GitHub Releases (public download)
-        if: ${{ github.repository == 'HIDDIFYplas/V2Plas' && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}
+        if: ${{ (github.repository == 'HIDDIFYplas/V2Plas' || github.repository == 'HIDDIFYplas/V2-Plas_test1') && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           VERSION=$(grep -oE 'versionName = "[^"]+"' V2rayNG/app/build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tr -d '"' || true)
-          TAG="V1.1.05"
+          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ]; then
+            TAG="test-build-${GITHUB_RUN_NUMBER}"
+            RELEASE_TITLE="V2 Plas 1.1.05 TEST (build ${GITHUB_RUN_NUMBER})"
+          else
+            TAG="V1.1.05"
+            RELEASE_TITLE="V2 Plas 1.1.05 (build ${GITHUB_RUN_NUMBER})"
+          fi
 
           FILES=$(find out -maxdepth 1 -type f -name "*.apk" -print | sort)
           APK_COUNT=$(printf '%s\n' "$FILES" | grep -c '\.apk$' || true)
@@ -707,7 +720,18 @@ jobs:
 
           Telegram: @HIDDIFY_plas"
 
+          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ]; then
+            NOTES="$NOTES
+
+          این انتشار مخصوص آزمایش است. در صورت استفاده از کلید موقت، نصب آن به‌روزرسانی نسخهٔ امضاشده با کلید اصلی را نمی‌پذیرد و بیلدهای موقت بعدی نیز ممکن است نیاز به حذف و نصب مجدد داشته باشند."
+          fi
+          if [ "${{ steps.sign_apks.outputs.signing_mode }}" = "temporary" ]; then
+            NOTES="$NOTES
+
+          هشدار امضا: این APK با کلید موقت امضا شده و به‌عنوان به‌روزرسانی روی نسخهٔ دارای امضای دائمی نصب نمی‌شود."
+          fi
+
           gh release create "$TAG" $FILES --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "V2 Plas 1.1.05 (build ${GITHUB_RUN_NUMBER})" \
+            --title "$RELEASE_TITLE" \
             --notes "$NOTES" --latest
           echo "Published: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
