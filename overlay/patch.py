@@ -1075,7 +1075,7 @@ edit(
     """        if (!isRunning()) {
             error("Core failed to start")
         }
-        FreeQuotaServiceMonitor.start(config.subscriptionId)
+        config?.let { FreeQuotaServiceMonitor.start(it.subscriptionId) }
 """,
     "start service-side free quota monitor after core startup",
 )
@@ -1788,3 +1788,167 @@ edit(
      * and the VPN interface all stay up, so nothing of this is visible.""",
     "CoreServiceManager adds the bounded automatic DNS optimizer",
 )
+
+
+# 16) V2 Plas tunnel: screen, settings entry, runtime-only config rewrite and
+# "connected" reported only after traffic really passed through the tunnel.
+tunnel_manager = Path("V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt")
+edit(
+    tunnel_manager,
+    """        val guid = MmkvManager.getSelectServer() ?: error("No server selected")
+        val config = MmkvManager.decodeServerConfig(guid) ?: error("Failed to decode server config")
+
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config.remarks}")
+        val result = CoreConfigManager.getV2rayConfig(service, guid)
+        LogUtil.d(AppConfig.TAG, result.content)
+        if (!result.status) {
+            error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
+        }
+
+        currentConfig = config
+        var tunFd = vpnInterface?.fd ?: 0
+        val dialerMode = BrowserDialerMode.from(config.browserDialerMode)
+""",
+    """        val aetherOnly = V2PlasAether.enabled &&
+            V2PlasAether.mode == V2PlasAetherCore.ONLY_AETHER
+        val guid = MmkvManager.getSelectServer()
+        if (guid.isNullOrBlank() && !aetherOnly) error("No server selected")
+        val config = if (aetherOnly) null else guid?.let { MmkvManager.decodeServerConfig(it) }
+        if (!aetherOnly && guid != null && config == null) error("Failed to decode server config")
+        val resultContent = if (aetherOnly) {
+            Utils.readTextFromAssets(service, "v2ray_config_with_tun.json")
+                ?: error("Missing asset: v2ray_config_with_tun.json")
+        } else {
+            val result = CoreConfigManager.getV2rayConfig(service, guid!!)
+            if (!result.status) error(result.errorMessage.ifBlank { "Failed to get V2Ray config" })
+            result.content
+        }
+        LogUtil.i(AppConfig.TAG, "StartCore-Manager: Starting core loop for ${config?.remarks ?: "Aether only"}")
+        LogUtil.d(AppConfig.TAG, resultContent)
+
+        currentConfig = config
+        var tunFd = vpnInterface?.fd ?: 0
+        val dialerMode = config?.browserDialerMode?.let { BrowserDialerMode.from(it) }
+""",
+    "Aether-only mode can start without a selected V2 Plas profile",
+)
+edit(
+    tunnel_manager,
+    "        currentConfig = config\n",
+    "        val runtimeConfig = V2PlasTunnel.applyForConnect(service, guid.orEmpty(), resultContent)\n        currentConfig = config\n",
+    "tunnel rewrites only the runtime configuration",
+)
+edit(
+    tunnel_manager,
+    "coreController.startLoop(result.content, tunFd)",
+    "coreController.startLoop(runtimeConfig, tunFd)",
+    "core starts with the tunnel configuration",
+)
+
+# Nullable profile references are expected in Aether-only mode. Keep all
+# remaining profile metadata reads null-safe in the generated CoreServiceManager.
+edit_optional(
+    tunnel_manager,
+    "config.browserDialerMode",
+    "config?.browserDialerMode ?: 0",
+    "keep browser dialer mode access safe when no profile is selected",
+)
+edit_optional(
+    tunnel_manager,
+    "config.remarks",
+    'config?.remarks.orEmpty()',
+    "keep profile label access safe when no profile is selected",
+)
+
+# Regression guard: the Aether-only path has no ProfileItem. Keep quota
+# monitoring conditional on a real profile and fail the patch before Gradle
+# if a future edit reintroduces an unsafe nullable access.
+generated_core = tunnel_manager.read_text(encoding="utf-8")
+safe_quota_start = "config?.let { FreeQuotaServiceMonitor.start(it.subscriptionId) }"
+unsafe_quota_start = "FreeQuotaServiceMonitor.start(config.subscriptionId)"
+if safe_quota_start not in generated_core or unsafe_quota_start in generated_core:
+    sys.exit("ERROR: free quota monitor must be null-safe for Aether-only mode")
+print("validated: free quota monitor is skipped when no V2 Plas profile is selected")
+edit(
+    Path("V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/MainActivity.kt"),
+    """        if (mainViewModel.uiState.value.selectedGuid.isNullOrEmpty()) {
+            toast(R.string.title_file_chooser)
+            return
+        }
+""",
+    """        val aetherOnly = com.v2ray.ang.core.V2PlasAether.enabled &&
+            com.v2ray.ang.core.V2PlasAether.mode == com.v2ray.ang.core.V2PlasAetherCore.ONLY_AETHER
+        if (mainViewModel.uiState.value.selectedGuid.isNullOrEmpty() && !aetherOnly) {
+            toast(R.string.title_file_chooser)
+            return
+        }
+""",
+    "allow Aether-only start without a selected profile",
+)
+
+
+edit(
+    tunnel_manager,
+    """        if (!isReload) {
+            MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "")
+        }""",
+    """        if (!isReload) {
+            V2PlasTunnel.confirmStart(
+                probe = { url -> coreController.measureDelay(url) },
+                onSuccess = { MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_SUCCESS, "") },
+                onFailure = { message ->
+                    MessageHelper.sendMsg2UI(service, AppConfig.MSG_STATE_START_FAILURE, message)
+                    serviceControl?.get()?.stopService()
+                },
+            )
+        }""",
+    "report connected only after the tunnel passes traffic",
+)
+edit(
+    tunnel_manager,
+    """                    if (isRunning()) {
+                        MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")""",
+    """                    if (isRunning() && !V2PlasTunnel.verifying) {
+                        MessageHelper.sendMsg2UI(serviceControl.getService(), AppConfig.MSG_STATE_RUNNING, "")""",
+    "an unverified tunnel is not reported as running",
+)
+edit(
+    tunnel_manager,
+    "    fun stopCoreLoop(): Boolean {\n",
+    "    fun stopCoreLoop(): Boolean {\n        V2PlasTunnel.onCoreStop()\n",
+    "stopping the service cancels tunnel verification",
+)
+edit(
+    Path("V2rayNG/app/src/main/java/com/v2ray/ang/ui/settings/SettingsActivity.kt"),
+    "            CollapsiblePreferenceGroupHeader(\n                title = stringResource(R.string.title_ui_settings),",
+    "            SettingsMenuItem(\n                title = \"تونل V2 Plas\",\n                subtitle = \"IP تمیز و تونل زنجیره‌ای\",\n                onClick = { context.startActivity(Intent(context, V2PlasTunnelActivity::class.java)) },\n            )\n            SettingsMenuItem(\n                title = \"مسیریاب هوشمند V2 Plas\",\n                subtitle = \"پیدا کردن خودکار مسیر باز\",\n                onClick = { context.startActivity(Intent(context, V2PlasRouterActivity::class.java)) },\n            )\n            SettingsMenuItem(\n                title = \"موتور شبکهٔ داخلی\",\n                subtitle = \"اتصال با MASQUE و WireGuard\",\n                onClick = { context.startActivity(Intent(context, V2PlasAetherActivity::class.java)) },\n            )\n            SettingsMenuItem(\n                title = \"تونل Tor\",\n                subtitle = \"Tor همراه کانفیگ\",\n                onClick = { context.startActivity(Intent(context, V2PlasTorActivity::class.java)) },\n            )\n            CollapsiblePreferenceGroupHeader(\n                title = stringResource(R.string.title_ui_settings),",
+    "SettingsActivity adds the tunnel entry",
+)
+edit(
+    Path("V2rayNG/app/src/main/AndroidManifest.xml"),
+    '        <activity\n            android:name=".ui.settings.SettingsActivity"\n            android:exported="false" />',
+    '        <activity\n            android:name=".ui.settings.SettingsActivity"\n            android:exported="false" />\n        <activity\n            android:name=".ui.settings.V2PlasTunnelActivity"\n            android:exported="false" />\n        <activity\n            android:name=".ui.settings.V2PlasRouterActivity"\n            android:exported="false" />\n        <activity\n            android:name=".ui.settings.V2PlasAetherActivity"\n            android:exported="false" />\n        <activity\n            android:name=".ui.settings.V2PlasTorActivity"\n            android:exported="false" />\n        <service\n            android:name="org.torproject.jni.TorService"\n            android:exported="false"\n            android:process=":tor" />',
+    "register tunnel activity",
+)
+edit(
+    BASE / "MainViewModel.kt",
+    "            is MainServiceEvent.StateStartFailure -> {\n",
+    "            is MainServiceEvent.StateStartFailure -> {\n                com.v2ray.ang.core.V2PlasTunnel.startFailures++\n                if (com.v2ray.ang.core.V2PlasAether.enabled) com.v2ray.ang.core.V2PlasAether.note(\"failure: ${event.message}\")\n",
+    "a failed start clears the connecting indicator",
+)
+
+
+# Tor tunnel: the official Guardian Project build from Maven Central, run in its own process.
+edit(
+    Path("V2rayNG/app/build.gradle.kts"),
+    "    implementation(libs.gson)\n",
+    "    implementation(libs.gson)\n    implementation(\"info.guardianproject:tor-android:0.4.9.18.1\")\n",
+    "add the Tor library",
+)
+
+
+# 17) Aether core: pinned source built as an in-process shared library, with a V2 Plas JNI adapter.
+# packaged as a native library so Android extracts it as an executable.
+# Aether is built from its pinned source as a shared library by the workflow.
+# No standalone executable is downloaded or launched.
+

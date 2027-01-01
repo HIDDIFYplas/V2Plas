@@ -38,6 +38,12 @@ def main() -> None:
               "v2plas_hat.webp", "v2plas_holly.webp")
     for name in assets:
         source = ROOT / "themes/assets" / name
+        # GitHub uploads may preserve WebP backgrounds with a trailing .jpg extension.
+        # Accept that source filename while installing the canonical drawable name.
+        if not source.is_file() and name.endswith(".webp"):
+            jpg_source = ROOT / "themes/assets" / f"{name}.jpg"
+            if jpg_source.is_file():
+                source = jpg_source
         if not source.is_file() or source.stat().st_size < 100:
             raise SystemExit(f"ERROR: seasonal asset is missing or empty: {source}")
         shutil.copy2(source, RES / name)

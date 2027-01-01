@@ -23,6 +23,12 @@ SMART_ENGINE = ROOT / "overlay" / "V2PlasSmartConnectEngine.kt"
 SMART_STORE = ROOT / "overlay" / "V2PlasSmartConnectStore.kt"
 SMART_DNS_PROBE = ROOT / "overlay" / "V2PlasSmartConnectDnsProbe.kt"
 BRAND_ICON = ROOT / "overlay" / "V2PlasBrandMonochrome.xml"
+AETHER_CORE = ROOT / "overlay" / "V2PlasAetherCore.kt"
+AETHER = ROOT / "overlay" / "V2PlasAether.kt"
+AETHER_NATIVE = ROOT / "overlay" / "V2PlasAetherNative.kt"
+AETHER_JNI = ROOT / "overlay" / "V2PlasAetherJni.cpp"
+AETHER_ACTIVITY = ROOT / "overlay" / "V2PlasAetherActivity.kt"
+AETHER_PATCHER = ROOT / "overlay" / "patch_aether_fragment.py"
 
 source = APP.read_text(encoding="utf-8")
 repo = REPO.read_text(encoding="utf-8")
@@ -43,6 +49,13 @@ brand_icon = BRAND_ICON.read_text(encoding="utf-8")
 smart_engine = SMART_ENGINE.read_text(encoding="utf-8")
 smart_store = SMART_STORE.read_text(encoding="utf-8")
 smart_dns_probe = SMART_DNS_PROBE.read_text(encoding="utf-8")
+aether_core = AETHER_CORE.read_text(encoding="utf-8")
+aether = AETHER.read_text(encoding="utf-8")
+aether_native = AETHER_NATIVE.read_text(encoding="utf-8")
+aether_jni = AETHER_JNI.read_text(encoding="utf-8")
+aether_activity = AETHER_ACTIVITY.read_text(encoding="utf-8")
+aether_patcher = AETHER_PATCHER.read_text(encoding="utf-8")
+tunnel_glue = (ROOT / "overlay" / "V2PlasTunnel.kt").read_text(encoding="utf-8")
 transfer_activity = (ROOT / "overlay" / "TransferActivity.kt").read_text(encoding="utf-8")
 transfer_protocol = (ROOT / "overlay" / "TransferProtocol.kt").read_text(encoding="utf-8")
 main_import_menu = (ROOT / "overlay" / "MainImportMenu.kt").read_text(encoding="utf-8")
@@ -58,8 +71,8 @@ checks = {
     "static feed endpoint is injected by the workflow": "__V2PLAS_FEED_BASE_URL__" in endpoint and "vars.V2PLAS_FEED_BASE_URL" in workflow,
     "seasonal theme reads from the same static feed base as announcements": "V2PlasFeedEndpoint.BASE_URL" in season_theme and '"/seasonal-theme.json"' in season_theme and "THEME_URL" not in apply_theme,
     "seasonal theme refreshes from the shared feed every five minutes": "SeasonTheme.refresh(uiState.isRunning)" in apply_theme and "delay(5L * 60L * 1000L)" in apply_theme,
-    "snow caps are visibly thicker on small and full-size buttons": "if (small) 10.dp.toPx() else 15.dp.toPx()" in season_theme and "val left = 0f" in season_theme and "val right = size.width" in season_theme and "val edgeCoverage = 0.58f" in season_theme and ".graphicsLayer { clip = false }" in season_theme and "snowCornerOverhang(snowDepth, snowSeed)" in season_theme,
-    "snow caps use stable per-control asymmetric drift, soft contact shading and denser corner glints": "val snowSeed = remember(theme, small, accent) { Random.nextInt() }" in season_theme and "val favorsLeft = random.nextBoolean()" in season_theme and "val sideBias = if (favorsLeft) 1f - t else t" in season_theme and "snowShape(depth * 0.12f)" in season_theme and "drawPath(\n        ridge" in season_theme and "repeat(8)" in season_theme,
+    "snow caps are visibly thicker on small and full-size buttons": "if (small) 10.dp.toPx() else 15.dp.toPx()" in season_theme and ".graphicsLayer { clip = false }" in season_theme and "val overhang = depth" in season_theme,
+    "snow is painted once per size from a stable seed and only copied per frame": "val snowSeed = remember(theme, small, accent) { Random.nextInt() }" in season_theme and ".drawWithCache {" in season_theme and "renderSnow(this," in season_theme and "drawImage(snow.image" in season_theme,
     "feed endpoint is HTTPS-validated by build workflow": "V2PLAS_FEED_BASE_URL must be a valid HTTPS" in workflow,
     "feed attempts are persisted before direct network I/O": repo.index("PREF_LAST_ATTEMPT, nowMillis.toString()") < repo.index("manifestUrl.openConnection()"),
     "feed checks are rate-limited after success": "SUCCESS_INTERVAL_MS = 15L * 60L * 1000L" in repo and "PREF_LAST_ATTEMPT" in repo and "6L * 60L * 60L * 1000L" not in repo,
@@ -79,7 +92,7 @@ checks = {
     "announcement does not add timestamp query strings": "?t=" not in announcement,
     "announcement uses the same static Pages base URL as the feed": "V2PlasFeedEndpoint.BASE_URL" in announcement and "raw.githubusercontent.com" not in announcement and "jsdelivr" not in announcement,
     "announcement checks only once every twelve hours": "FETCH_INTERVAL_MS" in announcement and "PREF_LAST_FETCH_ATTEMPT" in announcement,
-    "configured announcement display interval preserves the user's two-hour choice": '"intervalHours": 2' in announcement_config,
+    "unified announcement config targets app version 1.1.06 with numeric code 1106": '"versionName": "1.1.06"' in announcement_config and '"versionCode": 1106' in announcement_config and '"intervalHours": 0' in announcement_config,
     "free profiles are selected one at a time": "FreeConfigRepository.selectConfig(item)" in source,
     "free profile parsing runs off the main UI thread": "suspend fun selectConfig(item: FreeConfigItem)" in repo and "Dispatchers.IO" in repo,
     "free selection is launched asynchronously by the screen": "selectionScope.launch" in source,
@@ -124,17 +137,17 @@ checks = {
     "Worker serializes concurrent publishes with a D1 lease": "public_feed_publish_lock" in worker and "publish_in_progress" in worker,
     "Pages static headers use ETag revalidation for manifest": "max-age=0, must-revalidate" in headers,
     "Pages payload and announcement revalidate to prevent stale content after a publish": headers.count("max-age=0, must-revalidate") >= 3,
-    "public announcement snapshot exists": (ROOT / "public" / "announcement.json").is_file(),
+    "public announcement and version-update snapshots exist": (ROOT / "public" / "announcement.json").is_file() and (ROOT / "public" / "update.json").is_file() and "/update.json" in headers,
     "build workflow remains pinned to reviewed v2rayNG revision": "aa4b05503a504a3f2e43818e6ee8ebf1caaa3df0" in workflow,
     "x86_64 APK naming is handled before x86": workflow.index('*_x86_64)') < workflow.index('*_x86)'),
     "no broken legacy architecture suffix parsing remains": 'arch="${base##*_}"' not in workflow,
     "About page keeps source repository button": 'V2PLAS_SOURCE_URL = "https://github.com/HIDDIFYplas/V2Plas"' in about,
-    "About page keeps official Telegram button": 'V2PLAS_TELEGRAM_URL = "https://t.me/HIDDIFY_plas"' in about,
-    "version label is 1.1.05 in Android builds": 'versionName = "1.1.05"' in workflow and '1.1.02' not in workflow,
-    "release APK filename carries 1.1.05": 'out/V2-Plas-1.1.05-${arch}.apk' in workflow,
-    "announcement button carries 1.1.05": 'دانلود نسخه 1.1.05' in announcement_config and '/releases/tag/V1.1.05' in announcement_config,
-    "test push is restricted to the isolated development branch": 'develop/1.1.05-baseline-1.1.04' in workflow and 'on:\n  push:' in workflow,
-    "test workflow does not publish on push and publish defaults off": 'default: false' in workflow and "if: ${{ (github.repository == 'HIDDIFYplas/V2Plas' || github.repository == 'HIDDIFYplas/V2-Plas_test1') && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}" in workflow and "if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop/1.1.05-baseline-1.1.04' }}" not in workflow,
+    "About page keeps official V2 Plas channel and adds configs channel": 'V2PLAS_TELEGRAM_URL = "https://t.me/V2_plas"' in about and 'V2PLAS_CONFIGS_URL = "https://t.me/HIDDIFY_plas"' in about and '"کانال کانفیگ‌ها"' in about,
+    "version label is 1.1.06 in Android builds": 'versionName = "1.1.06"' in workflow and '1.1.05' not in workflow,
+    "release APK filename carries 1.1.06": 'out/V2-Plas-1.1.06-${arch}.apk' in workflow,
+    "update manifest announces 1.1.07 over app version 1.1.06 and has a direct HTTPS GitHub asset URL": '"versionName": "1.1.07"' in (ROOT / "public" / "update.json").read_text(encoding="utf-8") and '"versionCode": 1107' in (ROOT / "public" / "update.json").read_text(encoding="utf-8") and '"downloadUrl": "https://github.com/' in (ROOT / "public" / "update.json").read_text(encoding="utf-8"),
+    "full builds are manual-only after source changes": 'on:\n  workflow_dispatch:' in workflow and '  push:\n' not in workflow,
+    "test workflow publishes only on manual dispatch and supports this public test repository": 'default: false' in workflow and "github.event_name == 'workflow_dispatch' && inputs.publish == true" in workflow and "github.ref == 'refs/heads/main' || (github.repository == 'HIDDIFYplas/V2-Plas-test' && github.ref == 'refs/heads/integrate/aether-native-engine')" in workflow and "github.repository == 'HIDDIFYplas/V2-Plas-public'" in workflow and "github.event_name == 'push' && github.repository == 'HIDDIFYplas/V2-Plas-test' && github.ref == 'refs/heads/integrate/aether-native-engine'" not in workflow,
     "test APKs are retained as a CI artifact": 'actions/upload-artifact@v4' in workflow and 'path: out/*.apk' in workflow,
     "Smart Connect engine defaults off": 'SmartConnectPrefs.MASTER, false' in smart_connect,
     "Smart Connect subfeature settings persist independently through the process-safe store": all(x in smart_connect for x in ('NETWORK', 'DNS', 'IPV6', 'FRAGMENT', 'HTTP_PROXY', 'V2PlasSmartConnectStore.preferences', '.putBoolean')),
@@ -319,6 +332,45 @@ checks.update({
     "TV power D-pad special handling is scoped to the power control only": "if (!isTelevision || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false" in source and "Key.DirectionLeft" in source and "Key.DirectionRight" in source and "Key.DirectionUp" not in source and "Key.DirectionDown" not in source,
     "Server speed badges use static arrow vectors with green download and turquoise upload": "drawPath(arrow, c" in patch and "Color(0xFF35E88F)" in patch and "Color(0xFF39D9E8)" in patch,
     "Duplicate left-side actions are removed while right-rail callbacks remain": "remove duplicate left-side edit/share/delete controls" in patch and "actions.share(row.guid, row.profile)" in patch and "actions.edit(row.guid, row.profile)" in patch and "actions.remove(row.guid, row.remarks)" in patch,
+    "Aether v2.5.0 is built as an in-process shared library with a JNI bridge": "ref: 88393a60b4976f334446ce59f125fa7426fa4ec7" in workflow and 'cargo ndk -t "$ABI" --platform 29 build --release --lib' in workflow and "libaether.so" in workflow and "libv2plas_aether_jni.so" in workflow,
+    "Aether C ABI lifecycle is called through JNI rather than an executable process": "aether_core_start" in aether_jni and "aether_job_poll" in aether_jni and "aether_job_cancel" in aether_jni and "aether_job_free" in aether_jni and 'System.loadLibrary("v2plas_aether_jni")' in aether_native and "ProcessBuilder" not in aether,
+    "Aether core settings and native transport paths are passed through the C ABI": "V2PlasAetherCore.arguments(" in aether and "gson.toJson(args)" in aether and '"--bind"' in aether_core and '"--config"' in aether_core and '"--native-lib-dir"' in aether_core and '"--psiphon"' in aether_core and '"--tor"' in aether_core,
+    "Aether Fragment is explicit and limited to HTTP/2 tunnel variants": 'selectedProtocol in listOf(MASQUE_H2, GOOL_H2, MIM_H2) && fragment' in aether_core and '"--fragment"' in aether_core and '"--fragment-size"' in aether_core and '"--fragment-delay"' in aether_core,
+    "Aether Fragment preference is persisted and editable from its V2 Plas settings page": 'store.decodeBool("fragment", true)' in aether and 'V2PlasAether.fragment = it' in aether_activity and 'protocol in listOf(V2PlasAetherCore.MASQUE_H2, V2PlasAetherCore.GOOL_H2, V2PlasAetherCore.MIM_H2)' in aether_activity,
+    "Aether exposes all core tunnel families and HTTP/2 variants supported by v2.5.0": all(x in aether_core for x in ["MASQUE", "MASQUE_H2", "WIREGUARD", "GOOL", "GOOL_H2", "GOOL_CLASSIC", "MIM", "MIM_H2"]) and all(x in aether_activity for x in ["Gool Classic", "MASQUE-in-MASQUE", "WireGuard", "Gool · HTTP/2", "MASQUE-in-MASQUE · HTTP/2"]),
+    "Aether scan, noize and IP-family controls are persisted and passed to the core": all(x in aether for x in ["var scan:", "var noize:", "var ipMode:", "var quickReconnect:"]) and all(x in aether_core for x in ["--scan", "--noize", "--ip", "--quick-reconnect", "--no-quick-reconnect"]),
+    "Aether routing rules are persisted and passed to the native core": all(x in aether for x in ["routeBlock", "routeDirect"]) and all(x in aether_core for x in ["--route-block", "--route-direct"]) and all(x in aether_activity for x in ["مسدودکردن مقصدها", "خروج مستقیم مقصدها از تونل داخلی"]),
+    "Aether Gool NAT64 exit selection is configurable without replacing the selected V2 Plas profile": "nat64Mode" in aether and "--nat64" in aether_core and "خروج NAT64 برای Gool" in aether_activity and "V2PlasTunnelCore.Mode.CHAIN" in aether_core,
+    "Aether ECH and TLS verification are configurable from V2 Plas settings": all(x in aether for x in ["echEnabled", "tlsVerify"]) and all(x in aether_core for x in ["--ech", "--tls-verify"]) and all(x in aether_activity for x in ["Encrypted Client Hello (ECH)", "اعتبارسنجی TLS"]),
+    "Aether-only can start from the main connect button without any selected profile": "V2PlasAetherCore.buildOnly(config, port)" in tunnel_glue and "V2PlasAetherCore.ONLY_AETHER" in aether_activity and "فقط Aether" in aether_activity and "Aether-only mode can start without a selected V2 Plas profile" in patch and "Utils.readTextFromAssets(service, \"v2ray_config_with_tun.json\")" in patch and "allow Aether-only start without a selected profile" in patch and "&& !aetherOnly" in patch,
+    "update notices share announcement.json and show only for a strictly newer numeric version": "val versionCode: Int = 0" in announcement and "fetched.versionCode > BuildConfig.VERSION_CODE" in announcement and "isSafeUpdateLink(fetched.buttonUrl)" in announcement and "UpdateNoticeRepository" not in announcement and "/update.json" not in announcement,
+    "update notices keep priority over channel invitation": "announcement?.versionCode?.let { it > BuildConfig.VERSION_CODE } == true" in announcement and announcement.index("announcement?.versionCode") < announcement.index("showInvite -> ChannelInviteDialog"),
+    "channel invitation can be permanently dismissed without exposing its URL": "دیگر نمایش نده" in announcement and "pref_v2plas_never_show_channel_invite" in announcement and "https://t.me/V2_plas" in announcement,
+    "Aether exposes integrated Tor and Psiphon controls": "Tor داخلی Aether" in aether_activity and "Psiphon داخلی Aether" in aether_activity and "psiphonServerEntries" in aether and "torBridgeFilePath" in aether_core and "torRelayMode" in aether_activity and "--tor-relays" in aether_core,
+    "Aether source licensing and trademark notices are included in APK assets": "Package Aether license and trademark notices" in workflow and "AETHER-AGPL-3.0-only.txt" in workflow and "AETHER-TRADEMARK.md" in workflow and "THIRD_PARTY_NOTICES.md" in workflow,
+    "The Android Aether application repository is not imported": "QW-AI-Code/Aether" not in workflow and "vendor/Aether" not in workflow,
+    "Aether, Tor and Psiphon native transports are verified in APKs": 'for LIB in libaether.so libv2plas_aether_jni.so libpsiphon.so liblyrebird.so' in workflow and 'for abi in $EXPECTED_ABIS' in workflow and 'for lib in libaether.so libv2plas_aether_jni.so libpsiphon.so liblyrebird.so' in workflow and 'lib/$abi/$lib' in workflow and '*universal*) EXPECTED_ABIS="arm64-v8a armeabi-v7a"' in workflow,
+    "Aether ring is red in every Aether mode with white pieces after connecting": "aetherMode -> if (isRunning) AetherRingConnected else AetherRing" in source and "Color.White.copy(alpha = if (index % 2 == 0)" in source,
+    "Tor bridges apply to Tor-first mode only": "if (torFirst) V2PlasTorCore.bridges(bridge, customBridges) else emptyList()" in (ROOT / "overlay" / "V2PlasTor.kt").read_text(encoding="utf-8"),
+    "workflow builds Aether Tor bridges and Psiphon for Android": "aether-source/pt-build.sh" in workflow and "libv2plaspt.so" in workflow and "liblyrebird.so" in workflow and "aether-source/psiphon-build.sh" in workflow and "libpsiphon.so" in workflow,
+    "Aether Fragment re-arms only for a TLS ClientHello after a server response": "is_client_hello_record(buf)" in aether_patcher and "this.fragmenting = true" in aether_patcher and "buf[0] == 0x16 && buf[1] == 0x03 && buf[5] == 0x01" in aether_patcher,
+    "Aether Fragment off remains fully bypassed even when a ClientHello is written": "disabled_fragment_does_not_rearm_on_a_client_hello" in aether_patcher and "FragmentConfig::disabled()" in aether_patcher,
+    "Aether Fragment clears pending delay on read and avoids a final unused timer": "this.pending_delay = None" in aether_patcher and "if n < buf.len()" in aether_patcher,
+    "Aether ECH-over-DoH handshake uses the same explicit Fragment setting": "send_fragmented" in aether_patcher and "FragmentConfig::from_env()" in aether_patcher,
+    "V2 Plas pins, patches, tests and rebuilds Aether v2.5.0 with Tor feature": "repository: CluvexStudio/Aether" in workflow and "ref: 88393a60b4976f334446ce59f125fa7426fa4ec7" in workflow and "patch_aether_fragment.py aether-source" in workflow and "cargo test --lib --features tor" in workflow and "--features tor" in workflow,
+    "Aether C ABI shared library is built for both Android ARM ABIs": '"arm64-v8a:aarch64-linux-android:aarch64-linux-android29:AArch64"' in workflow and '"armeabi-v7a:armv7-linux-androideabi:armv7a-linux-androideabi29:ARM"' in workflow and 'cargo ndk -t "$ABI" --platform 29 build --release --lib' in workflow and 'install -m 755 "$LIB" "$DEST/libaether.so"' in workflow,
+    "Aether core and JNI bridge ABI and dynamic dependency are verified": "readelf -h \"$LIB\" | grep -Eq 'Type:[[:space:]]+DYN'" in workflow and "readelf -d \"$DEST/libv2plas_aether_jni.so\" | grep -Fq 'libaether.so'" in workflow and "readelf -h \"$DEST/libv2plas_aether_jni.so\"" in workflow,
+
+})
+
+tor = (ROOT / "overlay" / "V2PlasTor.kt").read_text(encoding="utf-8")
+tor_core = (ROOT / "overlay" / "V2PlasTorCore.kt").read_text(encoding="utf-8")
+tunnel_glue = (ROOT / "overlay" / "V2PlasTunnel.kt").read_text(encoding="utf-8")
+checks.update({
+    "Tor library is pinned and runs in its own process": "info.guardianproject:tor-android:0.4.9.18.1" in patch and 'android:process=":tor"' in patch,
+    "Tor is stopped with the core and never outranks Aether": "V2PlasTor.stop()" in tunnel_glue and tunnel_glue.index("if (V2PlasAether.enabled) return applyAether") < tunnel_glue.index("if (V2PlasTor.enabled) return applyTor"),
+    "Tor reports connected only after real traffic": "if (progress < 100) continue" in tunnel_glue and "V2PlasTor.active = true" in tunnel_glue,
+    "Tor is always built on top of a config": "fun buildConfigFirst" in tor_core and "fun buildTorFirst" in tor_core and "TorService::class.java" in tor,
 })
 
 failed = [name for name, passed in checks.items() if not passed]

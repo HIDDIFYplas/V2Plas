@@ -1,12 +1,12 @@
 {
-  "enabled": true,
-  "id": "1",
-  "title": "🎉به V2 Plas خوش آمدید🎉",
-  "message": "کانفیگ های جدید تو کانال قرار داده شده👇🏻🔥.",
-  "buttonText": "جوین کانال شو ",
-  "buttonUrl": "https://t.me/HIDDIFY_plas",
+  "enabled": false,
+  "id": "legacy-disabled-1.1.06",
+  "title": "✅ آپدیت جدید V2PLAS عرضه شد",
+  "message": "👇🏻⚡ نسخه جدید را از گیتهاب دانلود کنید",
+  "buttonText": "دانلود نسخه 1.1.06",
+  "buttonUrl": "https://github.com/HIDDIFYplas/V2-Plas-public/releases/latest",
   "autoCloseSeconds": 10,
   "showOnce": false,
-  "intervalHours": 12,
+  "intervalHours": 2,
   "imageUrl": ""
 }

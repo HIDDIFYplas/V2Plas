@@ -1,9 +1,6 @@
 name: Build V2 Plas
 
 on:
-  push:
-    branches:
-      - "develop/1.1.05-baseline-1.1.04"
   workflow_dispatch:
     inputs:
       change_package:
@@ -18,7 +15,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
 
@@ -38,6 +35,15 @@ jobs:
 
       - name: Validate V2 Plas overlay
         run: python3 plas/tests/validate_ui_patch.py
+
+      - name: Verify native engine is an internal V2 Plas Settings screen
+        run: |
+          set -euo pipefail
+          grep -Fq 'موتور شبکهٔ داخلی' plas/overlay/patch.py
+          grep -Fq 'V2PlasAetherActivity::class.java' plas/overlay/patch.py
+          grep -Fq 'V2PlasAetherActivity' plas/overlay/patch.py
+          grep -Fq 'class V2PlasAetherActivity : BaseComponentActivity()' plas/overlay/V2PlasAetherActivity.kt
+          echo "Native engine Settings entry and controls are packaged inside the V2 Plas app."
 
       - name: Apply V2 Plas overlay (announcements, About page)
         run: |
@@ -109,7 +115,7 @@ jobs:
           python3 - <<'PY'
           import os, re, sys
           from pathlib import Path
-          value = os.environ.get("V2PLAS_FEED_BASE_URL", "").strip().rstrip("/")
+          value = os.environ.get("V2PLAS_FEED_BASE_URL", "").strip().rstrip("/") or "https://v2plas-public-feed.pages.dev"
           if value and not re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?(?:/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*)?", value):
               sys.exit("ERROR: V2PLAS_FEED_BASE_URL must be a valid HTTPS static Pages base URL.")
           target = Path("V2rayNG/app/src/main/java/com/v2ray/ang/ui/main/FeedEndpoint.kt")
@@ -117,11 +123,13 @@ jobs:
               sys.exit("ERROR: generated FeedEndpoint.kt is missing.")
           source = target.read_text(encoding="utf-8")
           source = source.replace("__V2PLAS_FEED_BASE_URL__", value)
+          if "__V2PLAS_FEED_BASE_URL__" in source:
+              sys.exit("ERROR: feed endpoint placeholder was not replaced.")
+          expected = f'const val BASE_URL = "{value}"'
+          if expected not in source:
+              sys.exit("ERROR: generated FeedEndpoint.kt does not contain the configured feed URL.")
           target.write_text(source, encoding="utf-8")
-          if value:
-              print("Static feed endpoint configured.")
-          else:
-              print("::warning::V2PLAS_FEED_BASE_URL is not set. The app will use only its local cache and will make no feed network requests.")
+          print(f"Static feed endpoint configured and verified: {value}")
           PY
 
       - name: Setup Java 17
@@ -188,17 +196,10 @@ jobs:
           echo "== Hardcoded original package in source (for diagnosis) =="
           grep -rn "com\.v2ray\.ang" src/main --include=*.kt --include=*.xml --include=*.java 2>/dev/null | grep -v "^src/main/java/com/v2ray/ang/.*:package " | grep -v "import com.v2ray.ang" | head -40 || true
 
-          # Set the first public V2 Plas release label.
-          # The About screen reads BuildConfig.VERSION_NAME, so it updates automatically.
-          sed -i -E 's/versionName = "[^"]+"/versionName = "1.1.05"/' "$GRADLE_FILE"
-          grep -n "versionName = " "$GRADLE_FILE" | head -3
-
-          # make every build a higher version so it installs over the previous one
-          CUR_VC=$(grep -oE 'versionCode = [0-9]+' "$GRADLE_FILE" | grep -oE '[0-9]+' | head -1)
-          if [ -n "$CUR_VC" ]; then
-            sed -i -E "s/versionCode = [0-9]+/versionCode = $((CUR_VC + GITHUB_RUN_NUMBER))/" "$GRADLE_FILE"
-          fi
-          grep -n "versionCode = " "$GRADLE_FILE" | head -3
+          # Pin the 1.1.06 release version and Android versionCode.
+          sed -i -E 's/versionName = "[^"]+"/versionName = "1.1.06"/' "$GRADLE_FILE"
+          sed -i -E 's/versionCode = [0-9]+/versionCode = 1106/' "$GRADLE_FILE"
+          grep -nE "version(Name|Code) = " "$GRADLE_FILE" | head -3
 
           # 2) app name in every language file
           for f in src/main/res/values*/strings.xml; do
@@ -551,6 +552,173 @@ jobs:
           fi
           ls -la "$GITHUB_WORKSPACE/V2rayNG/app/libs"
 
+      # Build Aether v2.5.0 as an in-process shared library, not as an executable.
+      # The C ABI is called by V2 Plas through a small JNI bridge.
+      - name: Checkout official Aether v2.5.0 core source
+        uses: actions/checkout@v4
+        with:
+          repository: CluvexStudio/Aether
+          ref: 88393a60b4976f334446ce59f125fa7426fa4ec7
+          path: aether-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply V2 Plas Fragment-only engine fixes
+        run: python3 plas/overlay/patch_aether_fragment.py aether-source
+
+      - name: Package Aether license and trademark notices
+        run: |
+          set -euo pipefail
+          DEST="V2rayNG/app/src/main/assets/licenses"
+          mkdir -p "$DEST"
+          cp aether-source/LICENSE "$DEST/AETHER-AGPL-3.0-only.txt"
+          cp aether-source/TRADEMARK.md "$DEST/AETHER-TRADEMARK.md"
+          cp plas/THIRD_PARTY_NOTICES.md "$DEST/THIRD_PARTY_NOTICES.md"
+          test -s "$DEST/AETHER-AGPL-3.0-only.txt"
+          test -s "$DEST/AETHER-TRADEMARK.md"
+          test -s "$DEST/THIRD_PARTY_NOTICES.md"
+
+      - name: Restore Aether Rust build cache
+        id: aether_cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            aether-source/aether/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: aether-v2.5.0-${{ runner.os }}-ndk-r26d-${{ hashFiles('aether-source/aether/Cargo.lock', 'aether-source/aether/Cargo.toml', 'aether-source/aether/src/**', 'aether-source/quiche/**', 'plas/overlay/patch_aether_fragment.py') }}
+
+      - name: Install Rust stable toolchain for Aether Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install CMake and Ninja for Aether
+        uses: lukka/get-cmake@latest
+
+      - name: Install Android NDK r26d for Aether
+        id: aether_ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r26d
+
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Test patched Aether Fragment implementation
+        working-directory: aether-source/aether
+        run: cargo test --lib --features tor
+
+      - name: Build Aether shared library and V2 Plas JNI bridge
+        working-directory: aether-source/aether
+        env:
+          ANDROID_NDK_HOME: ${{ steps.aether_ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.aether_ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          NDK="${ANDROID_NDK_HOME}"
+          HOST_TAG="linux-x86_64"
+          SYSROOT="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/sysroot"
+          CLANG="$NDK/toolchains/llvm/prebuilt/$HOST_TAG/bin/clang++"
+          JNI_SOURCE="$GITHUB_WORKSPACE/V2rayNG/app/src/main/cpp/V2PlasAetherJni.cpp"
+          test -s "$JNI_SOURCE" || { echo "::error::V2 Plas Aether JNI bridge source is missing"; exit 1; }
+          for spec in "arm64-v8a:aarch64-linux-android:aarch64-linux-android29:AArch64" "armeabi-v7a:armv7-linux-androideabi:armv7a-linux-androideabi29:ARM"; do
+            IFS=: read -r ABI RUST_TARGET CLANG_TARGET MACHINE <<< "$spec"
+            TARGET_ENV="${RUST_TARGET//-/_}"
+            export "BORING_BSSL_RUST_CPPLIB_${TARGET_ENV}=static:-bundle=c++"
+            echo "Building Aether C ABI library for $ABI ($RUST_TARGET)"
+            cargo ndk -t "$ABI" --platform 29 build --release --lib --features tor
+            LIB="target/$RUST_TARGET/release/libaether.so"
+            if [ ! -s "$LIB" ]; then
+              echo "::error::Aether shared library missing: $LIB"
+              exit 1
+            fi
+            readelf -h "$LIB" | grep -Eq 'Type:[[:space:]]+DYN'
+            readelf -h "$LIB" | grep -Fq "$MACHINE"
+            nm -D "$LIB" | grep -q 'aether_core_start'
+            nm -D "$LIB" | grep -q 'aether_job_poll'
+            if readelf -d "$LIB" | grep -q 'libc++_shared.so'; then
+              echo "::error::Aether core must not depend on libc++_shared.so"
+              exit 1
+            fi
+            DEST="$GITHUB_WORKSPACE/V2rayNG/app/libs/$ABI"
+            mkdir -p "$DEST"
+            install -m 755 "$LIB" "$DEST/libaether.so"
+            echo "Building JNI bridge for $ABI"
+            "$CLANG" --target="$CLANG_TARGET" --sysroot="$SYSROOT" \
+              -std=c++17 -O2 -fPIC -fno-exceptions -fno-rtti -nostdlib++ -shared \
+              -I"$SYSROOT/usr/include" "$JNI_SOURCE" \
+              -L"$DEST" -Wl,--no-undefined -Wl,-soname,libv2plas_aether_jni.so \
+              -laether -llog -o "$DEST/libv2plas_aether_jni.so"
+            readelf -h "$DEST/libv2plas_aether_jni.so" | grep -Fq "$MACHINE"
+            readelf -d "$DEST/libv2plas_aether_jni.so" | grep -Fq 'libaether.so'
+            if readelf -d "$DEST/libv2plas_aether_jni.so" | grep -q 'libc++_shared.so'; then
+              echo "::error::V2 Plas JNI bridge must not depend on libc++_shared.so"
+              exit 1
+            fi
+            echo "Aether core and JNI bridge staged for $ABI"
+          done
+
+      # obfs4 / Snowflake bridges of the Tor tunnel. The pinned lyrebird commit and
+      # the build flags come from Aether's own pt-build.sh.
+      - name: Build lyrebird (Tor bridges) for Android ARM ABIs
+        env:
+          NDK: ${{ steps.aether_ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LICENSES="$GITHUB_WORKSPACE/V2rayNG/app/src/main/assets/licenses"
+          for spec in "arm64-v8a:arm64::aarch64-linux-android24-clang:AArch64" "armeabi-v7a:arm:7:armv7a-linux-androideabi24-clang:ARM"; do
+            IFS=: read -r ABI ARCH ARM CLANG MACHINE <<< "$spec"
+            OUT="$RUNNER_TEMP/lyrebird-$ABI"
+            CC="$BIN_DIR/$CLANG" bash "$GITHUB_WORKSPACE/aether-source/pt-build.sh" android "$ARCH" "$OUT" "$ARM" "$LICENSES"
+            readelf -h "$OUT/lyrebird" | grep -Eq 'Type:[[:space:]]+DYN'
+            readelf -h "$OUT/lyrebird" | grep -Fq "$MACHINE"
+            mkdir -p "$GITHUB_WORKSPACE/V2rayNG/app/libs/$ABI"
+            install -m 755 "$OUT/lyrebird" "$GITHUB_WORKSPACE/V2rayNG/app/libs/$ABI/libv2plaspt.so"
+            install -m 755 "$OUT/lyrebird" "$GITHUB_WORKSPACE/V2rayNG/app/libs/$ABI/liblyrebird.so"
+          done
+
+      # Aether's Psiphon mode launches this pinned Android PIE from nativeLibraryDir.
+      - name: Build Psiphon transport for Android ARM ABIs
+        env:
+          NDK: ${{ steps.aether_ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          BIN_DIR="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          LICENSES="$GITHUB_WORKSPACE/V2rayNG/app/src/main/assets/licenses"
+          for spec in "arm64-v8a:arm64::aarch64-linux-android29-clang:AArch64" "armeabi-v7a:arm:7:armv7a-linux-androideabi29-clang:ARM"; do
+            IFS=: read -r ABI ARCH ARM CC_NAME MACHINE <<< "$spec"
+            OUT="$RUNNER_TEMP/psiphon-$ABI"
+            mkdir -p "$OUT"
+            CC="$BIN_DIR/$CC_NAME" bash "$GITHUB_WORKSPACE/aether-source/psiphon-build.sh" android "$ARCH" "$OUT" "$ARM" "$LICENSES"
+            BIN="$OUT/psiphon-tunnel-core"
+            test -s "$BIN"
+            readelf -h "$BIN" | grep -Eq 'Type:[[:space:]]+DYN'
+            readelf -h "$BIN" | grep -Fq "$MACHINE"
+            install -m 755 "$BIN" "$GITHUB_WORKSPACE/V2rayNG/app/libs/$ABI/libpsiphon.so"
+          done
+
+      - name: Save Aether Rust build cache
+        if: steps.aether_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            aether-source/aether/target
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: aether-v2.5.0-${{ runner.os }}-ndk-r26d-${{ hashFiles('aether-source/aether/Cargo.lock', 'aether-source/aether/Cargo.toml', 'aether-source/aether/src/**', 'aether-source/quiche/**', 'plas/overlay/patch_aether_fragment.py') }}
+
+      - name: Reclaim native build space before Android packaging
+        run: |
+          set -euo pipefail
+          rm -rf aether-source
+          rm -rf "$HOME/.cargo/registry" "$HOME/.cargo/git" "$HOME/.rustup/toolchains" "$HOME/.rustup/downloads"
+          rm -rf "$RUNNER_TEMP"/lyrebird-* "$RUNNER_TEMP"/psiphon-* "$RUNNER_TEMP"/cargo*
+          sudo apt-get clean
+          sudo rm -rf /var/lib/apt/lists/*
+          df -h /
+
       - name: Build hev-socks5-tunnel (native VPN tunnel library)
         run: |
           set -e
@@ -571,6 +739,18 @@ jobs:
           echo "== Final native libs inside the project =="
           find V2rayNG/app/libs -type f | sort
 
+          # Aether is linked into V2 Plas through its C ABI and JNI bridge.
+          for ABI in arm64-v8a armeabi-v7a; do
+            for LIB in libaether.so libv2plas_aether_jni.so libpsiphon.so liblyrebird.so; do
+              TARGET="V2rayNG/app/libs/$ABI/$LIB"
+              if [ ! -s "$TARGET" ]; then
+                echo "::error::Aether shared library is missing or empty: $TARGET"
+                exit 1
+              fi
+              echo "Aether library staged: $TARGET ($(wc -c < "$TARGET") bytes)"
+            done
+          done
+
           COUNT=$(find V2rayNG/app/libs -name "libhev-socks5-tunnel.so" | wc -l)
           if [ "$COUNT" -lt 4 ]; then
             echo "::error::libhev-socks5-tunnel.so found for only $COUNT ABI(s), expected 4"
@@ -580,23 +760,67 @@ jobs:
           echo "== JNI class path embedded in the library (must mention com/v2ray/ang/service) =="
           strings V2rayNG/app/libs/arm64-v8a/libhev-socks5-tunnel.so | grep -E "com/v2ray/ang/service|com_v2ray_ang_service" | head -5 || echo "::warning::JNI package name not found in library"
 
+      # The Tor AAR declares a minimum compile SDK of Android 37.2.
+      # Keep targetSdk/minSdk unchanged; this is a compile-time SDK selection only.
+      - name: Select Android compile SDK 37.2 required by Tor AAR
+        run: |
+          set -euo pipefail
+          FILE="V2rayNG/app/build.gradle.kts"
+          python3 - "$FILE" <<'PY'
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          source = path.read_text(encoding="utf-8")
+          old = "    compileSdk = 37\n"
+          new = "    compileSdk = 37\n    compileSdkMinor = 2\n"
+          if new in source:
+              print("compileSdkMinor is already configured as 2")
+          elif source.count(old) == 1:
+              path.write_text(source.replace(old, new, 1), encoding="utf-8")
+              print("Configured compileSdk 37.2; targetSdk and minSdk are unchanged")
+          else:
+              raise SystemExit("Expected exactly one 'compileSdk = 37' declaration; refusing to modify the project")
+          PY
+
       # ---------- Build ----------
       - name: Build release APK
         working-directory: V2rayNG
         run: |
           chmod +x gradlew
+          echo "===== Generated CoreServiceManager.kt: lines 165-195 ====="
+          nl -ba V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt | sed -n '165,195p'
+          echo "===== Nullable ProfileItem property references ====="
+          grep -nE '\\b(config|currentConfig)\\.[A-Za-z_][A-Za-z0-9_]*' V2rayNG/app/src/main/java/com/v2ray/ang/core/CoreServiceManager.kt || true
           ./gradlew assemblePlaystoreRelease --no-daemon --stacktrace
 
       # ---------- Verify ----------
       - name: Verify native libraries inside the APKs
         run: |
+          set -euo pipefail
           MISSING=0
           for apk in $(find V2rayNG -name "*.apk" -path "*release*" ! -path "*/intermediates/*"); do
-            echo "=== $apk ==="
-            unzip -l "$apk" | grep -E "\.so$" || echo "NO .so FILES"
+            name=$(basename "$apk")
+            echo "=== $name ==="
+            unzip -l "$apk" | grep -E "\\.so$" || echo "NO .so FILES"
+            case "$name" in
+              *arm64-v8a*) EXPECTED_ABIS="arm64-v8a" ;;
+              *armeabi-v7a*) EXPECTED_ABIS="armeabi-v7a" ;;
+              *universal*) EXPECTED_ABIS="arm64-v8a armeabi-v7a" ;;
+              *) EXPECTED_ABIS="" ;;
+            esac
+            for abi in $EXPECTED_ABIS; do
+              for lib in libaether.so libv2plas_aether_jni.so libpsiphon.so liblyrebird.so; do
+                if ! unzip -l "$apk" | grep -Fq "lib/$abi/$lib"; then
+                  echo "::error::$lib for $abi is MISSING in $name"
+                  MISSING=1
+                else
+                  echo "Verified $abi/$lib in $name"
+                fi
+              done
+            done
             for lib in libgojni.so libhev-socks5-tunnel.so; do
               if ! unzip -l "$apk" | grep -q "$lib"; then
-                echo "::error::$lib is MISSING in $(basename "$apk")"
+                echo "::error::$lib is MISSING in $name"
                 MISSING=1
               fi
             done
@@ -605,7 +829,8 @@ jobs:
             echo "A required native library is missing. Not delivering a broken APK."
             exit 1
           fi
-          echo "All required native libraries are present."
+          echo "All required native libraries, including the in-process Aether core and JNI bridge, are present for each ARM APK."
+
 
       # ---------- Sign ----------
       - name: Sign APK
@@ -616,9 +841,17 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          set -e
+          set -euo pipefail
           BT="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
           echo "Build-tools: $BT"
+
+          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas-public" ] || [ "$GITHUB_REF" = "refs/heads/integrate/aether-native-engine" ]; then
+            echo "::notice::Public test repository and native integration branch always use a temporary test key."
+            KEYSTORE_BASE64=""
+            KEYSTORE_PASSWORD=""
+            KEY_ALIAS=""
+            KEY_PASSWORD=""
+          fi
 
           if [ -n "$KEYSTORE_BASE64" ]; then
             if [ -z "$KEYSTORE_PASSWORD" ]; then
@@ -632,17 +865,19 @@ jobs:
             echo "Signing with your permanent key."
             echo "signing_mode=permanent" >> "$GITHUB_OUTPUT"
           else
-            if [ "${{ inputs.publish }}" = "true" ] && [ "${{ github.repository }}" != "HIDDIFYplas/V2-Plas_test1" ]; then
+            if [ "${{ inputs.publish }}" = "true" ] && [ "${{ github.repository }}" != "HIDDIFYplas/V2-Plas_test1" ] && [ "${{ github.repository }}" != "HIDDIFYplas/V2-Plas-test" ] && [ "${{ github.repository }}" != "HIDDIFYplas/V2-Plas-public" ]; then
               echo "::error::Public releases from the production repository require the permanent signing secrets."
               exit 1
             fi
             echo "::warning::No signing secrets found. Using a TEMPORARY key. APK updates will not be compatible with APKs signed by the production key or a different temporary key."
             echo "signing_mode=temporary" >> "$GITHUB_OUTPUT"
             KS_PASS="v2plas-temp-pass"; K_ALIAS="v2plas"; K_PASS="v2plas-temp-pass"
-            keytool -genkeypair -v -keystore "$RUNNER_TEMP/release.jks" \
+            keytool -genkeypair -noprompt -v -keystore "$RUNNER_TEMP/release.jks" \
               -alias "$K_ALIAS" -keyalg RSA -keysize 2048 -validity 10000 \
               -storepass "$KS_PASS" -keypass "$K_PASS" \
               -dname "CN=V2 Plas Test, O=V2 Plas, C=IR"
+            test -s "$RUNNER_TEMP/release.jks"
+            keytool -list -keystore "$RUNNER_TEMP/release.jks" -storepass "$KS_PASS" >/dev/null
           fi
 
           mkdir -p out
@@ -658,7 +893,7 @@ jobs:
               *_universal) arch="universal" ;;
               *) arch="universal" ;;
             esac
-            out_apk="out/V2-Plas-1.1.05-${arch}.apk"
+            out_apk="out/V2-Plas-1.1.06-${arch}.apk"
             echo "Signing: $apk -> $out_apk"
             "$BT/zipalign" -f -p 4 "$apk" "$RUNNER_TEMP/aligned.apk"
             KS_PASS="$KS_PASS" K_PASS="$K_PASS" "$BT/apksigner" sign \
@@ -684,24 +919,24 @@ jobs:
         uses: actions/upload-artifact@v4
         continue-on-error: true # GitHub artifact quota must not block APK Release publishing.
         with:
-          name: V2-Plas-1.1.05-build-${{ github.run_number }}
+          name: V2-Plas-1.1.06-build-${{ github.run_number }}
           path: out/*.apk
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish APK to GitHub Releases (public download)
-        if: ${{ (github.repository == 'HIDDIFYplas/V2Plas' || github.repository == 'HIDDIFYplas/V2-Plas_test1') && github.event_name == 'workflow_dispatch' && inputs.publish == true && github.ref == 'refs/heads/main' }}
+      - name: Publish APK to GitHub Releases (test repository)
+        if: ${{ (github.repository == 'HIDDIFYplas/V2Plas' || github.repository == 'HIDDIFYplas/V2-Plas_test1' || github.repository == 'HIDDIFYplas/V2-Plas-test' || github.repository == 'HIDDIFYplas/V2-Plas-public') && github.event_name == 'workflow_dispatch' && inputs.publish == true && (github.ref == 'refs/heads/main' || (github.repository == 'HIDDIFYplas/V2-Plas-test' && github.ref == 'refs/heads/integrate/aether-native-engine')) }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -e
           VERSION=$(grep -oE 'versionName = "[^"]+"' V2rayNG/app/build.gradle.kts | head -1 | grep -oE '"[^"]+"' | tr -d '"' || true)
-          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ]; then
+          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ] || [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas-test" ] || [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas-public" ]; then
             TAG="test-build-${GITHUB_RUN_NUMBER}"
-            RELEASE_TITLE="V2 Plas 1.1.05 TEST (build ${GITHUB_RUN_NUMBER})"
+            RELEASE_TITLE="V2 Plas 1.1.06 TEST (build ${GITHUB_RUN_NUMBER})"
           else
-            TAG="V1.1.05"
-            RELEASE_TITLE="V2 Plas 1.1.05 (build ${GITHUB_RUN_NUMBER})"
+            TAG="V1.1.06"
+            RELEASE_TITLE="V2 Plas 1.1.06 (build ${GITHUB_RUN_NUMBER})"
           fi
 
           FILES=$(find out -maxdepth 1 -type f -name "*.apk" -print | sort)
@@ -718,9 +953,9 @@ jobs:
           دانلود: اگر مطمئن نیستید، فایل universal را نصب کنید. گوشی‌های جدید می‌توانند arm64-v8a را نصب کنند که کوچک‌تر است.
           همیشه همان نوع فایل را نصب کنید تا نسخهٔ جدید روی قبلی نصب شود.
 
-          Telegram: @HIDDIFY_plas"
+          Telegram: @V2_plas"
 
-          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ]; then
+          if [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas_test1" ] || [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas-test" ] || [ "$GITHUB_REPOSITORY" = "HIDDIFYplas/V2-Plas-public" ]; then
             NOTES="$NOTES
 
           این انتشار مخصوص آزمایش است. در صورت استفاده از کلید موقت، نصب آن به‌روزرسانی نسخهٔ امضاشده با کلید اصلی را نمی‌پذیرد و بیلدهای موقت بعدی نیز ممکن است نیاز به حذف و نصب مجدد داشته باشند."
