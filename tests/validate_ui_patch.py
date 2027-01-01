@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import re
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -145,7 +146,7 @@ checks = {
     "About page keeps official V2 Plas channel and adds configs channel": 'V2PLAS_TELEGRAM_URL = "https://t.me/V2_plas"' in about and 'V2PLAS_CONFIGS_URL = "https://t.me/HIDDIFY_plas"' in about and '"کانال کانفیگ‌ها"' in about,
     "version label is 1.1.06 in Android builds": 'versionName = "1.1.06"' in workflow and '1.1.05' not in workflow,
     "release APK filename carries 1.1.06": 'out/V2-Plas-1.1.06-${arch}.apk' in workflow,
-    "update manifest announces 1.1.07 over app version 1.1.06 and has a direct HTTPS GitHub asset URL": '"versionName": "1.1.07"' in (ROOT / "public" / "update.json").read_text(encoding="utf-8") and '"versionCode": 1107' in (ROOT / "public" / "update.json").read_text(encoding="utf-8") and '"downloadUrl": "https://github.com/' in (ROOT / "public" / "update.json").read_text(encoding="utf-8"),
+    "update manifest is valid, version-aligned and points to a GitHub APK release": (lambda cfg: (lambda m: len(m) == 3 and int(cfg.get("versionCode", 0)) == int(m[0]) * 1000 + int(m[1]) * 100 + int(m[2]) and tuple(map(int, cfg["versionName"].split("."))) >= tuple(map(int, re.search(r\'versionName = "([^"]+)"\', workflow).group(1).split("."))) and isinstance(cfg.get("downloadUrl"), str) and cfg["downloadUrl"].startswith("https://github.com/") and ".apk" in cfg["downloadUrl"])(cfg.get("versionName", "").split(".")))(json.loads((ROOT / "public" / "update.json").read_text(encoding="utf-8"))),
     "full builds are manual-only after source changes": 'on:\n  workflow_dispatch:' in workflow and '  push:\n' not in workflow,
     "test workflow publishes only on manual dispatch and supports this public test repository": 'default: false' in workflow and "github.event_name == 'workflow_dispatch' && inputs.publish == true" in workflow and "github.ref == 'refs/heads/main' || (github.repository == 'HIDDIFYplas/V2-Plas-test' && github.ref == 'refs/heads/integrate/aether-native-engine')" in workflow and "github.repository == 'HIDDIFYplas/V2-Plas-public'" in workflow and "github.event_name == 'push' && github.repository == 'HIDDIFYplas/V2-Plas-test' && github.ref == 'refs/heads/integrate/aether-native-engine'" not in workflow,
     "test APKs are retained as a CI artifact": 'actions/upload-artifact@v4' in workflow and 'path: out/*.apk' in workflow,
