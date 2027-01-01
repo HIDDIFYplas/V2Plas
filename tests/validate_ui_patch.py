@@ -66,7 +66,10 @@ def valid_update_manifest():
     try:
         config = json.loads((ROOT / "public" / "update.json").read_text(encoding="utf-8"))
         update_parts = tuple(int(part) for part in config["versionName"].split("."))
-        build_version = workflow.split('versionName = "', 1)[1].split('"', 1)[0]
+        build_match = re.search(r'versionName = "(\\d+\\.\\d+\\.\\d+)"', workflow)
+        if not build_match:
+            return False
+        build_version = build_match.group(1)
         build_parts = tuple(int(part) for part in build_version.split("."))
         if len(update_parts) != 3:
             return False
