@@ -90,8 +90,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.v2ray.ang.core.V2PlasTunnel
+import com.v2ray.ang.core.LauncherManager
+import com.v2ray.ang.core.V2PlasAether
+import com.v2ray.ang.core.V2PlasTor
+import com.v2ray.ang.core.V2PlasRouter
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.dto.RealPingEvent
@@ -127,6 +133,15 @@ private val TextMain = Color(0xFFE6E9FF)
 private val TextDim = Color(0xFF9FB0FF)
 private val NavIdle = Color(0xFF7F8CC8)
 private val Green = Color(0xFF00C98D)
+private val RouteColor = Color(0xFF34E3A8)
+
+/** Ring colors of the power button while a special connection mode is on. */
+private class RingLook(val main: Color, val light: Color, val deep: Color, val pieces: Boolean = false)
+private val TorRing = RingLook(Color(0xFFBFA2FF), Color(0xFFE2D5FF), Color(0xFF9D7BF5))
+/** Look only: Aether is on, in any of its modes. */
+private val AetherRing = RingLook(Color(0xFFFF4752), Color(0xFFFF7B83), Color(0xFFD42B39))
+private val AetherRingConnected = RingLook(Color(0xFFFF4752), Color(0xFFFF7B83), Color(0xFFD42B39), pieces = true)
+
 private const val STAR_ANIMATION_PREF = "v2plas_animated_stars"
 private const val SMART_SELECT_AUTO_MODE_PREF = "v2plas_smart_select_auto_mode_v1"
 
@@ -474,6 +489,36 @@ fun V2PlasApp(
     var autoSelectProgress by remember { mutableStateOf<String?>(null) }
     var autoSelectNotice by remember { mutableStateOf<String?>(null) }
     var autoSelectJob by remember { mutableStateOf<Job?>(null) }
+    // V2 Plas smart route: while on, the power button searches for a working route.
+    var routerMode by remember { mutableStateOf(V2PlasRouter.enabled && !V2PlasAether.enabled && !V2PlasTor.enabled) }
+    var routeJob by remember { mutableStateOf<Job?>(null) }
+    var routeProgress by remember { mutableStateOf<String?>(null) }
+    var routeNotice by remember { mutableStateOf<String?>(null) }
+    val routeContext = LocalContext.current.applicationContext
+    // Aether engine: connecting can take minutes, so a second tap has to cancel it.
+    var aetherMode by remember { mutableStateOf(V2PlasAether.enabled) }
+    var aetherPending by remember { mutableStateOf(false) }
+    // Tor tunnel: it shares the long "pending" state with Aether. Aether has priority.
+    var torMode by remember { mutableStateOf(V2PlasTor.enabled && !V2PlasAether.enabled) }
+    LaunchedEffect(uiState.isRunning, V2PlasTunnel.startFailures) { aetherPending = false }
+    val routeLifecycle = LocalLifecycleOwner.current
+    DisposableEffect(routeLifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                aetherMode = V2PlasAether.enabled
+                torMode = V2PlasTor.enabled && !aetherMode
+                routerMode = V2PlasRouter.enabled && !aetherMode && !torMode
+                if (!routerMode && routeJob != null) {
+                    routeJob?.cancel()
+                    routeJob = null
+                    routeProgress = null
+                    V2PlasTunnel.startFailures++
+                }
+            }
+        }
+        routeLifecycle.lifecycle.addObserver(observer)
+        onDispose { routeLifecycle.lifecycle.removeObserver(observer) }
+    }
     var speedTestRunning by remember { mutableStateOf(false) }
     var speedTestProgress by remember { mutableStateOf<String?>(null) }
     var speedTestNotice by remember { mutableStateOf<String?>(null) }
@@ -486,7 +531,57 @@ fun V2PlasApp(
     var quotaMessage by remember { mutableStateOf<String?>(null) }
 
     val handleUiAction: (MainAction) -> Unit = { action ->
-        if (action == MainAction.ToggleService && !isFreeSelected && autoSelectMode) {
+        if (action == MainAction.ToggleService && !isFreeSelected && (aetherMode || torMode) && !autoSelecting) {
+            if (uiState.isRunning) {
+                onAction(action)
+            } else if (aetherPending) {
+                aetherPending = false
+                LauncherManager.stopService(routeContext)
+                V2PlasTunnel.startFailures++
+            } else {
+                aetherPending = true
+                onAction(action)
+            }
+        } else if (action == MainAction.ToggleService && !isFreeSelected && routerMode && !autoSelecting) {
+            val running = routeJob
+            if (running != null) {
+                running.cancel()
+                routeJob = null
+                routeProgress = null
+                V2PlasTunnel.startFailures++
+            } else if (uiState.isRunning) {
+                onAction(action)
+            } else if (!speedTestRunning) {
+                val guid = uiState.selectedGuid
+                if (guid.isNullOrBlank()) {
+                    onAction(action)
+                } else {
+                    routeNotice = null
+                    routeProgress = "در حال آماده‌سازی مسیریابی…"
+                    routeJob = scope.launch {
+                        try {
+                            val outcome = V2PlasRouter.find(routeContext, guid, uiState.selectedGroupId) { routeProgress = it }
+                            val state = mainViewModel.uiState.value
+                            if (outcome.success && !state.isRunning && state.selectedGuid == guid) {
+                                onAction(MainAction.ToggleService)
+                            } else {
+                                if (!outcome.success) routeNotice = outcome.message
+                                V2PlasTunnel.startFailures++
+                            }
+                            routeJob = null
+                            routeProgress = null
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            routeNotice = "مسیریابی ناموفق بود: ${error.message ?: "خطای ناشناخته"}"
+                            V2PlasTunnel.startFailures++
+                            routeJob = null
+                            routeProgress = null
+                        }
+                    }
+                }
+            }
+        } else if (action == MainAction.ToggleService && !isFreeSelected && autoSelectMode) {
             if (autoSelecting) {
                 V2PlasSmartSelect.requestUserStop()
                 val switchInProgress = V2PlasSmartSelect.isSwitchInProgress()
@@ -585,7 +680,9 @@ fun V2PlasApp(
     }
 
     val changeAutoSelectMode: (Boolean) -> Unit = { enabled ->
-        if (isFreeSelected && enabled) {
+        if (routerMode || aetherMode || torMode) {
+            // The smart route owns the button; the saved manual/auto choice stays untouched.
+        } else if (isFreeSelected && enabled) {
             autoSelectNotice = "انتخاب خودکار برای کانفیگ رایگان در دسترس نیست."
         } else if (autoSelectMode != enabled) {
             autoSelectMode = enabled
@@ -723,6 +820,12 @@ fun V2PlasApp(
                         autoSelectMode = autoSelectMode,
                         autoSelecting = autoSelecting,
                         autoSelectProgress = autoSelectProgress,
+                        routerMode = routerMode && !isFreeSelected,
+                        aetherMode = aetherMode && !isFreeSelected,
+                        aetherPending = aetherPending,
+                        torMode = torMode && !isFreeSelected,
+                        routeSearching = routeJob != null,
+                        routeProgress = routeProgress,
                         speedTestRunning = speedTestRunning,
                         speedTestProgress = speedTestProgress,
                         onAutoSelectModeChanged = changeAutoSelectMode,
@@ -775,6 +878,9 @@ fun V2PlasApp(
             isVpnConnected = uiState.isRunning,
             onDismiss = { showHotspotProxyShare = false },
         )
+    }
+    routeNotice?.let { message ->
+        V2PlasFeatureNoticeDialog(title = "مسیریاب هوشمند V2 Plas", message = message, onDismiss = { routeNotice = null })
     }
     autoSelectNotice?.let { message ->
         V2PlasFeatureNoticeDialog(title = "انتخاب خودکار", message = message, onDismiss = { autoSelectNotice = null })
@@ -1272,6 +1378,12 @@ private fun HomeScreen(
     autoSelectMode: Boolean,
     autoSelecting: Boolean,
     autoSelectProgress: String?,
+    routerMode: Boolean,
+    aetherMode: Boolean,
+    aetherPending: Boolean,
+    torMode: Boolean,
+    routeSearching: Boolean,
+    routeProgress: String?,
     speedTestRunning: Boolean,
     speedTestProgress: String?,
     onAutoSelectModeChanged: (Boolean) -> Unit,
@@ -1314,10 +1426,29 @@ private fun HomeScreen(
     LaunchedEffect(isRunning) {
         if (isRunning) isConnecting = false
     }
-    LaunchedEffect(isConnecting, connectFlowActive) {
+    val seenStartFailures = remember { com.v2ray.ang.core.V2PlasTunnel.startFailures }
+    LaunchedEffect(com.v2ray.ang.core.V2PlasTunnel.startFailures) {
+        if (com.v2ray.ang.core.V2PlasTunnel.startFailures != seenStartFailures) isConnecting = false
+    }
+    // Aether can search for minutes: its pending state drives the indicator, not the short
+    // timeout below, otherwise the button looks idle and the next tap cancels the search.
+    val longMode = aetherMode || torMode
+    LaunchedEffect(longMode, aetherPending) {
+        if (longMode) isConnecting = aetherPending
+    }
+    val torContext = LocalContext.current.applicationContext
+    var torProgress by remember { mutableIntStateOf(0) }
+    LaunchedEffect(torMode, isConnecting) {
+        torProgress = 0
+        while (torMode && isConnecting) {
+            torProgress = V2PlasTor.progress(torContext)
+            delay(1_000L)
+        }
+    }
+    LaunchedEffect(isConnecting, connectFlowActive, longMode) {
         // Do not consume the connection-indicator timeout while the ad and 10-second
         // pre-connect delay are still running.
-        if (isConnecting && !connectFlowActive) {
+        if (isConnecting && !connectFlowActive && !longMode) {
             delay(30_000L)
             isConnecting = false
         }
@@ -1405,8 +1536,14 @@ private fun HomeScreen(
                 Spacer(modifier = Modifier.height(18.dp))
                 PowerButton(
                     isRunning = isRunning,
-                    isConnecting = isConnecting || connectFlowActive || autoSelecting,
-                    autoMode = autoSelectMode,
+                    isConnecting = isConnecting || connectFlowActive || autoSelecting || routeSearching,
+                    autoMode = autoSelectMode && !routerMode && !longMode,
+                    routerMode = routerMode,
+                    look = when {
+                        torMode -> TorRing
+                        aetherMode -> if (isRunning) AetherRingConnected else AetherRing
+                        else -> null
+                    },
                     onModeChange = onAutoSelectModeChanged,
                 ) {
                     if (!isRunning && guid != null) isConnecting = true
@@ -1421,6 +1558,7 @@ private fun HomeScreen(
                         .clip(RoundedCornerShape(14.dp))
                         .background(
                             when {
+                                torMode -> TorRing.main.copy(alpha = 0.14f)
                                 connectFlowActive || isConnecting -> Color(0x222CC9E8)
                                 isRunning -> Color(0x2212C99A)
                                 else -> Color(0x223D5A9B)
@@ -1429,6 +1567,7 @@ private fun HomeScreen(
                         .border(
                             1.dp,
                             when {
+                                torMode -> TorRing.main.copy(alpha = 0.55f)
                                 connectFlowActive || isConnecting -> Cyan.copy(alpha = 0.48f)
                                 isRunning -> Green.copy(alpha = 0.42f)
                                 else -> Accent.copy(alpha = 0.28f)
@@ -1440,20 +1579,23 @@ private fun HomeScreen(
                             pingTesting = true
                             onAction(MainAction.TestCurrentServer)
                         }
-                        .widthIn(min = if (autoSelectMode) 148.dp else 0.dp)
+                        .widthIn(min = if ((autoSelectMode && !longMode) || routerMode) 148.dp else 0.dp)
                         .padding(horizontal = 16.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (autoSelectMode) "انتخاب خودکار" else when {
+                        text = if (routerMode) "مسیریاب هوشمند" else if (autoSelectMode && !longMode) "انتخاب خودکار" else when {
                             connectFlowActive -> "آماده‌سازی اتصال"
                             isConnecting -> "درحال اتصال"
+                            isRunning && torMode && V2PlasTor.active -> "تونل انجام شد"
                             isRunning -> "متصل"
                             else -> "قطع"
                         },
                         color = when {
-                            autoSelectMode -> Color(0xFFFFD15A)
+                            routerMode -> RouteColor
+                            torMode -> TorRing.main
+                            autoSelectMode && !longMode -> Color(0xFFFFD15A)
                             connectFlowActive || isConnecting -> Cyan
                             isRunning -> TextMain
                             else -> TextDim
@@ -1467,15 +1609,37 @@ private fun HomeScreen(
                         Spacer(Modifier.width(9.dp))
                         androidx.compose.material3.CircularProgressIndicator(
                             modifier = Modifier.size(16.dp),
-                            color = Cyan,
+                            color = if (torMode) TorRing.main else Cyan,
                             strokeWidth = 2.dp,
                         )
                     }
                 }
                 Spacer(Modifier.height(7.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = if (autoSelectMode) 0.34f else 1f)))
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = if (autoSelectMode) 1f else 0.34f)))
+                if (aetherMode && !isRunning) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        if (isConnecting) "Aether در حال پیدا کردن مسیر است (تا ۳ دقیقه) · لمس دوباره = لغو"
+                        else "موتور Aether روشن است",
+                        color = VioletSoft, fontSize = 11.sp, textAlign = TextAlign.Center,
+                    )
+                }
+                if (torMode && !isRunning) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        if (isConnecting) "Tor در حال آماده‌سازی: $torProgress٪ (تا ۳ دقیقه) · لمس دوباره = لغو"
+                        else "تونل Tor روشن است",
+                        color = TorRing.main, fontSize = 11.sp, textAlign = TextAlign.Center,
+                    )
+                }
+                if (!routerMode && !longMode) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = if (autoSelectMode) 0.34f else 1f)))
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(Color.White.copy(alpha = if (autoSelectMode) 1f else 0.34f)))
+                    }
+                }
+                if (routeSearching && !routeProgress.isNullOrBlank()) {
+                    Spacer(Modifier.height(5.dp))
+                    Text(routeProgress, color = RouteColor, fontSize = 11.sp, textAlign = TextAlign.Center)
                 }
                 if (autoSelecting && !autoSelectProgress.isNullOrBlank()) {
                     Spacer(Modifier.height(5.dp))
@@ -2325,6 +2489,8 @@ private fun PowerButton(
     isConnecting: Boolean,
     autoMode: Boolean,
     onModeChange: (Boolean) -> Unit,
+    routerMode: Boolean = false,
+    look: RingLook? = null,
     onClick: () -> Unit,
 ) {
     val view = LocalView.current
@@ -2332,7 +2498,7 @@ private fun PowerButton(
     val swipeThresholdPx = with(LocalDensity.current) { 42.dp.toPx() }
     var horizontalDrag by remember { mutableFloatStateOf(0f) }
     val glowModeColor by animateColorAsState(
-        targetValue = if (autoMode) Color(0xFFFFD15A) else Accent,
+        targetValue = look?.main ?: if (routerMode) RouteColor else if (autoMode) Color(0xFFFFD15A) else Accent,
         animationSpec = tween(460, easing = FastOutSlowInEasing),
         label = "smartSelectGlowColor",
     )
@@ -2351,7 +2517,8 @@ private fun PowerButton(
     Box(
         modifier = Modifier
             .size(210.dp)
-            .pointerInput(autoMode, swipeThresholdPx) {
+            .pointerInput(autoMode, routerMode, swipeThresholdPx) {
+                if (routerMode) return@pointerInput
                 detectHorizontalDragGestures(
                     onHorizontalDrag = { _, dragAmount -> horizontalDrag += dragAmount },
                     onDragEnd = {
@@ -2368,9 +2535,10 @@ private fun PowerButton(
             val r = size.minDimension / 2f
             val modeGlow = glowModeColor
             val glow = when {
-                isConnecting -> (if (autoMode) Color(0xFFFFD15A) else Cyan).copy(alpha = 0.52f)
+                look != null -> look.main.copy(alpha = if (isRunning || isConnecting) 0.50f else 0.30f)
+                isConnecting -> (if (routerMode) RouteColor else if (autoMode) Color(0xFFFFD15A) else Cyan).copy(alpha = 0.52f)
                 isRunning -> modeGlow.copy(alpha = 0.45f)
-                autoMode -> modeGlow.copy(alpha = 0.30f)
+                autoMode || routerMode -> modeGlow.copy(alpha = 0.30f)
                 else -> Color(0xFF2A3160).copy(alpha = 0.25f)
             }
             drawCircle(
@@ -2383,20 +2551,23 @@ private fun PowerButton(
                 center = center,
             )
             drawCircle(
-                color = (if (autoMode) Color(0xFFFFD15A) else Color(0x337FAEFF)).copy(alpha = if (autoMode) 0.30f else 1f),
+                color = look?.main?.copy(alpha = 0.30f) ?: if (routerMode) RouteColor.copy(alpha = 0.30f) else (if (autoMode) Color(0xFFFFD15A) else Color(0x337FAEFF)).copy(alpha = if (autoMode) 0.30f else 1f),
                 radius = r * 0.805f,
                 center = center,
                 style = Stroke(width = 1.dp.toPx()),
             )
             drawCircle(
-                brush = Brush.sweepGradient(if (autoMode) listOf(Color(0xFFFFD15A), Color(0xFFFFB52E), Color(0xFFFFE69B), Color(0xFFFFD15A)) else listOf(Accent, Violet, Cyan, Accent), center),
+                brush = Brush.sweepGradient(if (look != null) listOf(look.main, look.deep, look.main, look.light, look.main) else if (routerMode) listOf(RouteColor, Cyan, Color(0xFFA7F9DC), RouteColor) else if (autoMode) listOf(Color(0xFFFFD15A), Color(0xFFFFB52E), Color(0xFFFFE69B), Color(0xFFFFD15A)) else listOf(Accent, Violet, Cyan, Accent), center),
                 radius = r * 0.78f,
                 center = center,
                 style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
             )
         }
         if (isRunning || isConnecting) {
-            RunningRing(connecting = isConnecting)
+            RunningRing(connecting = isConnecting, look = look)
+        }
+        if (look?.pieces == true && isRunning && !isConnecting) {
+            RingPieces()
         }
         Box(
             modifier = Modifier
@@ -2412,7 +2583,7 @@ private fun PowerButton(
                         listOf(Color(0xFF263D78), Color(0xFF111D49), Color(0xFF090F2B))
                     )
                 )
-                .border(1.dp, Color(0x779CCBFF), CircleShape)
+                .border(1.dp, look?.main?.copy(alpha = 0.55f) ?: Color(0x779CCBFF), CircleShape)
                 .onPreviewKeyEvent { event ->
                     // Left/right have a special meaning only on the Android TV power control.
                     // Other controls retain Compose's native D-pad focus navigation.
@@ -2436,6 +2607,7 @@ private fun PowerButton(
             )
             PowerGlyph(
                 color = when {
+                    look != null && (isConnecting || isRunning) -> look.main
                     isConnecting -> Cyan
                     isRunning -> Accent
                     else -> NavIdle
@@ -2447,7 +2619,7 @@ private fun PowerButton(
 }
 
 @Composable
-private fun RunningRing(connecting: Boolean) {
+private fun RunningRing(connecting: Boolean, look: RingLook? = null) {
     val transition = rememberInfiniteTransition(label = "ring")
     val angle by transition.animateFloat(
         initialValue = 0f,
@@ -2474,11 +2646,51 @@ private fun RunningRing(connecting: Boolean) {
         val r = size.minDimension / 2f * 0.78f * pulse
         rotate(degrees = angle) {
             drawCircle(
-                brush = Brush.sweepGradient(listOf(Accent, Violet, Cyan, Accent), center = center),
+                brush = Brush.sweepGradient(
+                    if (look != null) listOf(look.main, look.deep, look.light, look.main) else listOf(Accent, Violet, Cyan, Accent),
+                    center = center,
+                ),
                 radius = r,
                 center = center,
                 style = Stroke(width = if (connecting) 7.dp.toPx() else 5.dp.toPx(), cap = StrokeCap.Round),
             )
+        }
+    }
+}
+
+/** White pieces turning with the ring: Aether is connected. */
+@Composable
+private fun RingPieces() {
+    val transition = rememberInfiniteTransition(label = "pieces")
+    val angle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 5600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "piecesAngle",
+    )
+    Canvas(modifier = Modifier.size(210.dp)) {
+        val r = size.minDimension / 2f * 0.78f
+        val topLeft = Offset(center.x - r, center.y - r)
+        val arcSize = Size(r * 2f, r * 2f)
+        rotate(degrees = angle) {
+            // Uneven lengths so the pieces read as broken, not as a dashed line.
+            val sweeps = floatArrayOf(22f, 9f, 15f, 6f, 27f, 11f, 18f, 8f)
+            var start = 0f
+            sweeps.forEachIndexed { index, sweep ->
+                drawArc(
+                    color = Color.White.copy(alpha = if (index % 2 == 0) 0.95f else 0.75f),
+                    startAngle = start,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    topLeft = topLeft,
+                    size = arcSize,
+                    style = Stroke(width = (if (index % 3 == 0) 5.dp else 3.dp).toPx()),
+                )
+                start += sweep + 30.5f
+            }
         }
     }
 }

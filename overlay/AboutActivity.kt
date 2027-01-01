@@ -25,7 +25,8 @@ import com.v2ray.ang.ui.compose.VersionInfoBlock
 import com.v2ray.ang.util.Utils
 
 private const val V2PLAS_SOURCE_URL = "https://github.com/HIDDIFYplas/V2Plas"
-private const val V2PLAS_TELEGRAM_URL = "https://t.me/HIDDIFY_plas"
+private const val V2PLAS_TELEGRAM_URL = "https://t.me/V2_plas"
+private const val V2PLAS_CONFIGS_URL = "https://t.me/HIDDIFY_plas"
 
 class AboutActivity : BaseComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -70,6 +71,11 @@ fun AboutScreen(onBackClick: () -> Unit) {
                 icon = painterResource(R.drawable.ic_telegram_24dp),
                 title = stringResource(R.string.title_tg_channel),
                 onClick = { Utils.openUri(context, V2PLAS_TELEGRAM_URL) }
+            )
+            SettingsMenuItem(
+                icon = painterResource(R.drawable.ic_telegram_24dp),
+                title = "کانال کانفیگ‌ها",
+                onClick = { Utils.openUri(context, V2PLAS_CONFIGS_URL) }
             )
             VersionInfoBlock(
                 versionText = versionText,

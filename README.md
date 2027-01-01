@@ -1,6 +1,9 @@
 <div align="center">
 
 # V2 Plas
+
+<img src="v2plas-logo.jpg" alt="لوگوی V2 Plas" width="220">
+
 ### اتصال امن، مدیریت ساده‌تر کانفیگ‌ها
 
 **راهنمای استفاده از قابلیت‌های برنامه**
@@ -89,6 +92,27 @@ V2 Plas دو روش مستقل برای بررسی اتصال دارد:
 
 کانفیگ‌ها و سرویس‌هایی که به برنامه اضافه می‌کنید ممکن است توسط ارائه‌دهندگان مستقل مدیریت شوند. فقط از کانفیگ‌ها و سرویس‌هایی استفاده کنید که مجاز به استفاده از آن‌ها هستید و اطلاعات اتصال خود را با افراد غیرقابل اعتماد به اشتراک نگذارید.
 
+
+---
+
+## ۱۰. قابلیت‌های ویژهٔ V2 Plas
+
+همهٔ این‌ها در **تنظیمات** هستند و وقتی خاموش باشند، کانفیگ‌ها مثل حالت عادی کار می‌کنند.
+
+- **تونل V2 Plas:** IP تمیز و تونل زنجیره‌ای بین دو کانفیگ.
+- **مسیریاب هوشمند V2 Plas:** پیدا کردن خودکار مسیر باز.
+- **تونل Aether:** هستهٔ بومی مبتنی بر کتابخانهٔ شخص ثالث؛ با MASQUE/HTTP3 و HTTP2، WireGuard، Gool و Gool Classic، MASQUE-in-MASQUE، کشف مسیر، پروفایل‌های شبکه، Fragment، ECH/TLS، خروج NAT64 و قواعد مسیریابی. این موتور از تنظیمات V2 Plas کنترل می‌شود و دو حالت «همراه کانفیگ» و «فقط Aether» دارد. Tor و Psiphon داخلی نیز در صورت فعال‌سازی و بسته‌بندی وابستگی‌هایشان قابل انتخاب‌اند.
+- **تونل Tor:** همیشه همراه کانفیگ؛ «کانفیگ ← Tor» یا «Tor ← کانفیگ» (با پل obfs4/Snowflake)، با انتخاب کشور خروجی.
+
+## ۱۱. مجوز و سازندگان
+
+Copyright (C) 2026 V2 Plas — GPL-3.0
+
+V2 Plas بر پایهٔ [v2rayNG](https://github.com/2dust/v2rayNG) (مجوز GPL-3.0) و هستهٔ Xray ساخته شده است. متن کامل مجوز در فایل `LICENSE` و اجزای دیگر در `THIRD_PARTY_NOTICES.md` است.
+
+- جزئیات منشأ، مجوز و انتساب هستهٔ بومی در فایل `THIRD_PARTY_NOTICES.md` ثبت شده است.
+- Tor — The Tor Project؛ بستهٔ اندروید: https://github.com/guardianproject/tor-android
+
 ---
 
 <div align="center">
@@ -96,3 +120,21 @@ V2 Plas دو روش مستقل برای بررسی اتصال دارد:
 **V2 Plas** · راهنمای استفاده
 
 </div>
+
+## موتور شبکهٔ داخلی در V2 Plas
+
+این موتور از منوی تنظیمات V2 Plas و درون همان برنامه کنترل می‌شود؛ برنامه یا اتصال مستقل دیگری اجرا نمی‌شود. کانفیگ انتخاب‌شدهٔ V2 Plas در زنجیره باقی می‌ماند و با خاموش‌کردن موتور، مسیر عادی اتصال V2 Plas کنترل اتصال را در دست دارد. بیلدهای آزمایشی این شاخه در بخش انتشار آزمایشی مخزن قرار می‌گیرند.
+
+
+## Update notices
+
+The app reads the static `public/update.json` manifest from the configured HTTPS Pages feed when it opens, and retries periodically if the device was offline. The file controls the update dialog without a dedicated server:
+
+- `enabled`: show or disable update notices.
+- `versionName`: display version, such as `1.1.07`.
+- `versionCode`: monotonically increasing integer; the app compares this numeric value with its installed Android version code.
+- `title` and `message`: editable notice text.
+- `buttonText`: download button caption.
+- `downloadUrl`: HTTPS GitHub release asset URL.
+
+The “بعداً یادآوری کن” action snoozes that exact version for six hours. A newer `versionCode` is not hidden by an earlier snooze. The initial 1.1.06 manifest is in `public/update.json`; for a later release, update both the build's version and the manifest's version fields and asset URL.

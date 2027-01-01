@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,6 +49,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import com.v2ray.ang.BuildConfig
 import com.v2ray.ang.R
 import com.v2ray.ang.handler.MmkvManager
 import com.v2ray.ang.ui.main.V2PlasFeedEndpoint
@@ -61,8 +64,8 @@ import java.io.ByteArrayOutputStream
 
 /** Fixed links of the V2 Plas project. */
 object V2PlasLinks {
-    const val TELEGRAM_ID = "@HIDDIFY_plas"
-    const val TELEGRAM_URL = "https://t.me/HIDDIFY_plas"
+    const val TELEGRAM_ID = "@V2_plas"
+    const val TELEGRAM_URL = "https://t.me/V2_plas"
     const val SOURCE_URL = "https://github.com/HIDDIFYplas/V2Plas"
 }
 
@@ -83,15 +86,18 @@ data class Announcement(
     val intervalHours: Int = 0,
     /** Optional HTTPS image URL. Blank means text-only announcement. */
     val imageUrl: String = "",
+    /** Positive versionCode marks this announcement as an app update notice. */
+    val versionName: String = "",
+    val versionCode: Int = 0,
 )
 
 object AnnouncementRepository {
     const val PREF_LAST_SEEN_ID = "pref_v2plas_last_announcement_id"
     const val PREF_LAST_SHOWN_AT = "pref_v2plas_announcement_last_shown_at"
-    private const val PREF_LAST_FETCH_ATTEMPT = "pref_v2plas_announcement_last_fetch_attempt_v1"
+    private const val PREF_LAST_FETCH_ATTEMPT = "pref_v2plas_announcement_last_fetch_attempt_v2"
     private const val PREF_LAST_FETCH_SUCCESS = "pref_v2plas_announcement_last_fetch_success_v1"
-    private const val PREF_CACHED_JSON = "pref_v2plas_announcement_cache_v1"
-    private const val PREF_ETAG_PREFIX = "pref_v2plas_announcement_etag_"
+    private const val PREF_CACHED_JSON = "pref_v2plas_announcement_cache_v2"
+    private const val PREF_ETAG_PREFIX = "pref_v2plas_announcement_etag_v2_"
     private const val FETCH_INTERVAL_MS = 12L * 60L * 60L * 1000L
     private const val MAX_ANNOUNCEMENT_BYTES = 64 * 1024
     private val gson = Gson()
@@ -172,6 +178,50 @@ object AnnouncementRepository {
     }
 }
 
+
+private const val PREF_NEVER_SHOW_CHANNEL_INVITE = "pref_v2plas_never_show_channel_invite"
+
+private fun isSafeUpdateLink(url: String): Boolean = runCatching {
+    val parsed = URL(url.trim())
+    parsed.protocol.equals("https", true) && (parsed.host.equals("github.com", true) || parsed.host.endsWith(".githubusercontent.com", true))
+}.getOrDefault(false)
+
+@Composable
+private fun ChannelInviteDialog(onClose: (Boolean) -> Unit, onJoin: (Boolean) -> Unit) {
+    var neverShow by remember { mutableStateOf(false) }
+    Dialog(onDismissRequest = { onClose(neverShow) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val shape = RoundedCornerShape(28.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = 24.dp).fillMaxWidth().clip(shape)
+                .background(Brush.verticalGradient(listOf(Color(0xB31B2A6B), Color(0xD90A1028))))
+                .border(1.dp, Brush.linearGradient(listOf(Color(0x995B9BFF), Color(0x4D9B7BFF))), shape)
+                .padding(horizontal = 22.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text("همراه اخبار V2 Plas باشید!", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = Color.White, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Text("برای اطلاع از تازه‌ترین اخبار، انتشار نسخه‌های جدید، تغییرات و قابلیت‌های برنامه، به کانال رسمی V2 Plas بپیوندید.", color = Color(0xFFD6DCFF), textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp))
+                    .background(Brush.horizontalGradient(listOf(Color(0xFF3D6BFF), Color(0xFF8B5CF6))))
+                    .clickable { onJoin(neverShow) },
+                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(painter = painterResource(R.drawable.ic_telegram_24dp), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("عضویت در کانال V2 Plas", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().clickable { neverShow = !neverShow }.padding(vertical = 4.dp)) {
+                Checkbox(checked = neverShow, onCheckedChange = { neverShow = it })
+                Text("دیگر نمایش نده", color = Color(0xFFD6DCFF))
+            }
+            TextButton(onClick = { onClose(neverShow) }) { Text("بستن", color = Color(0xFF9FB0FF)) }
+        }
+    }
+}
+
 private fun isSafeLink(url: String): Boolean {
     val u = url.trim().lowercase()
     return u.startsWith("https://") || u.startsWith("http://") || u.startsWith("tg://")
@@ -181,46 +231,83 @@ private fun isSafeLink(url: String): Boolean {
 @Composable
 fun RemoteAnnouncementHost() {
     val context = LocalContext.current
+    var showInvite by remember { mutableStateOf(false) }
     var announcement by remember { mutableStateOf<Announcement?>(null) }
 
     LaunchedEffect(Unit) {
-        val fetched = AnnouncementRepository.fetch() ?: return@LaunchedEffect
-        if (!fetched.enabled) return@LaunchedEffect
-        if (fetched.title.isBlank() && fetched.message.isBlank()) return@LaunchedEffect
-        if (fetched.showOnce && fetched.id.isNotBlank()) {
-            val seen = MmkvManager.decodeSettingsString(AnnouncementRepository.PREF_LAST_SEEN_ID)
-            if (seen == fetched.id) return@LaunchedEffect
-        }
-        val intervalHours = fetched.intervalHours.coerceIn(0, 24 * 365)
-        if (intervalHours > 0) {
-            // MMKV may return null or an empty value on first launch; treat it as never shown.
-            val lastShownAtText = MmkvManager.decodeSettingsString(AnnouncementRepository.PREF_LAST_SHOWN_AT)
-            val lastShownAt = lastShownAtText?.trim()?.toLongOrNull() ?: 0L
-            val intervalMillis = intervalHours.toLong() * 60L * 60L * 1000L
-            if (lastShownAt > 0L && System.currentTimeMillis() - lastShownAt < intervalMillis) {
-                return@LaunchedEffect
+        showInvite = MmkvManager.decodeSettingsString(PREF_NEVER_SHOW_CHANNEL_INVITE) != "true"
+
+        val fetched = AnnouncementRepository.fetch()
+        if (fetched != null && fetched.enabled &&
+            (fetched.title.isNotBlank() || fetched.message.isNotBlank())
+        ) {
+            // Update notices and ordinary messages share announcement.json,
+            // its cache, and the same dialog. A positive versionCode marks
+            // an update notice; only a strictly newer app version is shown.
+            val isVersionNotice = fetched.versionCode > 0
+            var allowed = if (isVersionNotice) {
+                fetched.versionCode > BuildConfig.VERSION_CODE &&
+                    fetched.versionName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+")) &&
+                    isSafeUpdateLink(fetched.buttonUrl)
+            } else {
+                true
+            }
+
+            if (allowed && !isVersionNotice && fetched.showOnce && fetched.id.isNotBlank()) {
+                allowed = MmkvManager.decodeSettingsString(AnnouncementRepository.PREF_LAST_SEEN_ID) != fetched.id
+            }
+            val intervalHours = fetched.intervalHours.coerceIn(0, 24 * 365)
+            if (allowed && !isVersionNotice && intervalHours > 0) {
+                val lastShownAt = MmkvManager.decodeSettingsString(AnnouncementRepository.PREF_LAST_SHOWN_AT)?.toLongOrNull() ?: 0L
+                val intervalMillis = intervalHours.toLong() * 60L * 60L * 1000L
+                if (lastShownAt > 0L && System.currentTimeMillis() - lastShownAt < intervalMillis) allowed = false
+            }
+            if (allowed) {
+                if (!isVersionNotice && fetched.showOnce && fetched.id.isNotBlank()) {
+                    MmkvManager.encodeSettings(AnnouncementRepository.PREF_LAST_SEEN_ID, fetched.id)
+                }
+                MmkvManager.encodeSettings(AnnouncementRepository.PREF_LAST_SHOWN_AT, System.currentTimeMillis().toString())
+                announcement = fetched
             }
         }
-        if (fetched.showOnce && fetched.id.isNotBlank()) {
-            MmkvManager.encodeSettings(AnnouncementRepository.PREF_LAST_SEEN_ID, fetched.id)
-        }
-        MmkvManager.encodeSettings(
-            AnnouncementRepository.PREF_LAST_SHOWN_AT,
-            System.currentTimeMillis().toString()
-        )
-        announcement = fetched
     }
 
-    val current = announcement
-    if (current != null) {
-        AnnouncementDialog(
-            announcement = current,
-            onDismiss = { announcement = null },
-            onOpenLink = { url ->
-                Utils.openUri(context, url)
-                announcement = null
+    when {
+        // A genuine update notice takes priority over the channel invitation,
+        // matching the previous update-dialog behavior.
+        announcement?.versionCode?.let { it > BuildConfig.VERSION_CODE } == true -> {
+            val current = announcement!!
+            AnnouncementDialog(
+                announcement = current,
+                onDismiss = { announcement = null },
+                onOpenLink = { url ->
+                    Utils.openUri(context, url)
+                    announcement = null
+                },
+            )
+        }
+        showInvite -> ChannelInviteDialog(
+            onClose = { neverShow ->
+                if (neverShow) MmkvManager.encodeSettings(PREF_NEVER_SHOW_CHANNEL_INVITE, "true")
+                showInvite = false
+            },
+            onJoin = { neverShow ->
+                if (neverShow) MmkvManager.encodeSettings(PREF_NEVER_SHOW_CHANNEL_INVITE, "true")
+                Utils.openUri(context, "https://t.me/V2_plas")
+                showInvite = false
             },
         )
+        announcement != null -> {
+            val current = announcement!!
+            AnnouncementDialog(
+                announcement = current,
+                onDismiss = { announcement = null },
+                onOpenLink = { url ->
+                    Utils.openUri(context, url)
+                    announcement = null
+                },
+            )
+        }
     }
 }
 
